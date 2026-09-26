@@ -1,0 +1,240 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text.RegularExpressions;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+internal static class Program
+{
+    const string DllOriginal = "5579b2f0ccb83c695f96af4e1c657f1f3a4e5b24441b4dac81d9289043cb3cc8";
+    const string DllPatched = "2ecb614e68b1ea7baa093a6d8255875430788cb5e580faa3398268028c31765e";
+    const string ExeOriginal = "ceb598b4e5e03dabbd2da6ea322a9aa6ffc66fcc377aeea4391f008403b7faa4";
+    const string ExePatched = "5452d0c4d8cd05296f16667c5bd56caed58fca2abefcc985ff75d8a7244f37c8";
+
+    sealed class FixedPatch
+    {
+        public int Offset; public byte[] Expected; public byte[] Replacement; public string Label;
+        public FixedPatch(int offset, string expected, string replacement, string label)
+        { Offset = offset; Expected = Hex(expected); Replacement = Hex(replacement); Label = label; }
+    }
+
+    sealed class PatternPatch
+    {
+        public byte[] Expected; public byte[] Replacement; public string Label;
+        public PatternPatch(string expected, string replacement, string label)
+        { Expected = Hex(expected); Replacement = Hex(replacement); Label = label; }
+    }
+
+    static readonly FixedPatch[] DllPatches = {
+        new FixedPatch(0x1DB1B0, "e80b000000e926f7ffff", "c3909090909090909090", "online menu selection lock"),
+        new FixedPatch(0x2D2F0, "6a00", "c390", "online warning render hook"),
+        new FixedPatch(0x2D310, "6a00", "c390", "daily multiplayer render hook"),
+        new FixedPatch(0x2D330, "6a00", "c390", "join lobby blocker hook"),
+        new FixedPatch(0x2D390, "6a00", "c390", "forced mod ban status hook"),
+        new FixedPatch(0x2F08D5, "c7424001000000", "90909090909090", "forced Online menu redirect")
+    };
+
+    static readonly PatternPatch[] ExePatches = {
+        new PatternPatch("83e802742a83e801741e83e801741232c08b4df464890d00000000",
+                         "83e802909083e801909083e801909032c08b4df464890d00000000",
+                         "vanilla modded Online restriction"),
+        new PatternPatch("558bec83ec10535657ff15", "c38bec83ec10535657ff15", "Online analytics routine")
+    };
+
+    [STAThread]
+    static int Main(string[] args)
+    {
+        try {
+            string action = args.Length > 0 ? args[0].ToLowerInvariant() : "apply";
+            string explicitRoot = args.Length > 1 ? args[1] : null;
+            if (action != "apply" && action != "restore" && action != "status")
+                throw new InvalidOperationException("Unknown action: " + action);
+
+            Console.WriteLine("[IMC] Native patch helper started.");
+            string root = FindGameRoot(explicitRoot);
+            if (root == null) throw new InvalidOperationException("A valid Isaac installation with REPENTOGON was not selected.");
+            Console.WriteLine("[IMC] Isaac directory: " + root);
+
+            if (action == "apply" && (Process.GetProcessesByName("isaac-ng").Length > 0 ||
+                                      Process.GetProcessesByName("REPENTOGONLauncher").Length > 0))
+                throw new InvalidOperationException("Close Isaac and REPENTOGON Launcher before applying the patch.");
+
+            string profile = AppDomain.CurrentDomain.BaseDirectory;
+            string dll = Path.Combine(root, "Repentogon", "zhlREPENTOGON.dll");
+            string exe = Path.Combine(root, "Repentogon", "isaac-ng.exe");
+
+            if (action == "status") {
+                PrintStatus("dll", dll, DllOriginal, DllPatched);
+                PrintStatus("exe", exe, ExeOriginal, ExePatched);
+            } else if (action == "restore") {
+                Restore("REPENTOGON DLL", dll, Path.Combine(profile, "backup", "zhlREPENTOGON.original.dll"), DllOriginal, DllPatched);
+                Restore("REPENTOGON J273 executable", exe, Path.Combine(profile, "backup", "isaac-ng.J273.original.exe"), ExeOriginal, ExePatched);
+            } else {
+                ApplyFixed("REPENTOGON DLL", dll, Path.Combine(profile, "backup", "zhlREPENTOGON.original.dll"),
+                    Path.Combine(profile, "patched", "zhlREPENTOGON.multiplayer.dll"), DllOriginal, DllPatched, DllPatches);
+                ApplyPatterns("REPENTOGON J273 executable", exe, Path.Combine(profile, "backup", "isaac-ng.J273.original.exe"),
+                    Path.Combine(profile, "patched", "isaac-ng.J273.multiplayer.exe"), ExeOriginal, ExePatched, ExePatches);
+                PrintStatus("dll", dll, DllOriginal, DllPatched);
+                PrintStatus("exe", exe, ExeOriginal, ExePatched);
+            }
+            return 0;
+        } catch (Exception ex) {
+            Console.Error.WriteLine("[IMC] ERROR: " + ex.Message);
+            return 1;
+        }
+    }
+
+    static string FindGameRoot(string explicitRoot)
+    {
+        var candidates = new List<string>();
+        AddCandidate(candidates, explicitRoot);
+        string profile = AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
+        DirectoryInfo dir = Directory.GetParent(profile);
+        if (dir != null && dir.Parent != null) AddCandidate(candidates, dir.Parent.FullName);
+        AddCandidate(candidates, @"C:\Program Files (x86)\Steam\steamapps\common\The Binding of Isaac Rebirth");
+        AddCandidate(candidates, @"C:\Program Files\Steam\steamapps\common\The Binding of Isaac Rebirth");
+
+        try {
+            using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam")) {
+                string steam = key == null ? null : key.GetValue("SteamPath") as string;
+                if (!String.IsNullOrWhiteSpace(steam)) {
+                    AddCandidate(candidates, Path.Combine(steam, @"steamapps\common\The Binding of Isaac Rebirth"));
+                    string vdf = Path.Combine(steam, @"steamapps\libraryfolders.vdf");
+                    if (File.Exists(vdf)) {
+                        foreach (Match match in Regex.Matches(File.ReadAllText(vdf), @"(?im)^\s*""path""\s*""([^""]+)"""))
+                            AddCandidate(candidates, Path.Combine(match.Groups[1].Value.Replace(@"\\", @"\"), @"steamapps\common\The Binding of Isaac Rebirth"));
+                    }
+                }
+            }
+        } catch { }
+
+        if (candidates.Count > 0) return candidates[0];
+
+        Console.WriteLine("[IMC] Automatic detection failed. Select the game folder.");
+        using (var dialog = new FolderBrowserDialog()) {
+            dialog.Description = "Select the The Binding of Isaac Rebirth folder";
+            dialog.ShowNewFolderButton = false;
+            if (dialog.ShowDialog() == DialogResult.OK && IsGameRoot(dialog.SelectedPath))
+                return Path.GetFullPath(dialog.SelectedPath);
+        }
+        return null;
+    }
+
+    static void AddCandidate(List<string> candidates, string path)
+    {
+        if (String.IsNullOrWhiteSpace(path)) return;
+        path = Environment.ExpandEnvironmentVariables(path.Trim('"'));
+        if (File.Exists(path)) path = Path.GetDirectoryName(path);
+        if (!IsGameRoot(path)) return;
+        path = Path.GetFullPath(path);
+        if (!candidates.Any(x => String.Equals(x, path, StringComparison.OrdinalIgnoreCase))) candidates.Add(path);
+    }
+
+    static bool IsGameRoot(string path)
+    {
+        return !String.IsNullOrWhiteSpace(path) && Directory.Exists(path) &&
+            File.Exists(Path.Combine(path, "isaac-ng.exe")) &&
+            File.Exists(Path.Combine(path, "Repentogon", "zhlREPENTOGON.dll")) &&
+            File.Exists(Path.Combine(path, "Repentogon", "isaac-ng.exe"));
+    }
+
+    static void ApplyFixed(string label, string target, string backup, string patched, string originalHash, string patchedHash, FixedPatch[] patches)
+    {
+        byte[] original = ReadSupported(target, label, originalHash, patchedHash);
+        if (Hash(original) == patchedHash) { Console.WriteLine(label + ": already patched"); return; }
+        byte[] result = (byte[])original.Clone();
+        foreach (FixedPatch patch in patches) {
+            AssertBytes(result, patch.Offset, patch.Expected, patch.Label);
+            Buffer.BlockCopy(patch.Replacement, 0, result, patch.Offset, patch.Replacement.Length);
+        }
+        SaveResult(label, target, backup, patched, original, result, originalHash, patchedHash);
+    }
+
+    static void ApplyPatterns(string label, string target, string backup, string patched, string originalHash, string patchedHash, PatternPatch[] patches)
+    {
+        byte[] original = ReadSupported(target, label, originalHash, patchedHash);
+        if (Hash(original) == patchedHash) { Console.WriteLine(label + ": already patched"); return; }
+        byte[] result = (byte[])original.Clone();
+        foreach (PatternPatch patch in patches) {
+            int offset = FindUnique(result, patch.Expected, patch.Label);
+            Buffer.BlockCopy(patch.Replacement, 0, result, offset, patch.Replacement.Length);
+        }
+        SaveResult(label, target, backup, patched, original, result, originalHash, patchedHash);
+    }
+
+    static byte[] ReadSupported(string target, string label, string originalHash, string patchedHash)
+    {
+        if (!File.Exists(target)) throw new FileNotFoundException(label + " was not found.", target);
+        byte[] data = File.ReadAllBytes(target);
+        string hash = Hash(data);
+        if (hash != originalHash && hash != patchedHash) throw new InvalidOperationException(label + ": unsupported SHA-256 " + hash);
+        return data;
+    }
+
+    static void SaveResult(string label, string target, string backup, string patched, byte[] original, byte[] result, string originalHash, string patchedHash)
+    {
+        if (Hash(result) != patchedHash) throw new InvalidOperationException(label + ": generated hash is not verified.");
+        Directory.CreateDirectory(Path.GetDirectoryName(backup));
+        Directory.CreateDirectory(Path.GetDirectoryName(patched));
+        if (File.Exists(backup)) {
+            if (Hash(File.ReadAllBytes(backup)) != originalHash) throw new InvalidOperationException(label + ": existing backup is invalid.");
+        } else File.WriteAllBytes(backup, original);
+        File.WriteAllBytes(patched, result);
+        File.WriteAllBytes(target, result);
+        Console.WriteLine(label + ": patch enabled");
+    }
+
+    static void Restore(string label, string target, string backup, string originalHash, string patchedHash)
+    {
+        if (!File.Exists(backup) || Hash(File.ReadAllBytes(backup)) != originalHash)
+            throw new InvalidOperationException(label + ": valid original backup was not found.");
+        string current = Hash(File.ReadAllBytes(target));
+        if (current == originalHash) { Console.WriteLine(label + ": already original"); return; }
+        if (current != patchedHash) throw new InvalidOperationException(label + ": installed file is unknown; refusing to overwrite it.");
+        File.Copy(backup, target, true);
+        Console.WriteLine(label + ": original restored");
+    }
+
+    static void PrintStatus(string label, string path, string originalHash, string patchedHash)
+    {
+        string hash = Hash(File.ReadAllBytes(path));
+        string status = hash == originalHash ? "original" : hash == patchedHash ? "multiplayer-patched" : "unknown:" + hash;
+        Console.WriteLine(label + "=" + status);
+    }
+
+    static void AssertBytes(byte[] data, int offset, byte[] expected, string label)
+    {
+        if (offset < 0 || offset + expected.Length > data.Length) throw new InvalidOperationException("Invalid offset for " + label);
+        for (int i = 0; i < expected.Length; i++)
+            if (data[offset + i] != expected[i]) throw new InvalidOperationException("Unexpected bytes for " + label + " at 0x" + offset.ToString("X"));
+    }
+
+    static int FindUnique(byte[] data, byte[] pattern, string label)
+    {
+        int found = -1, count = 0;
+        for (int i = 0; i <= data.Length - pattern.Length; i++) {
+            bool equal = true;
+            for (int j = 0; j < pattern.Length; j++) if (data[i + j] != pattern[j]) { equal = false; break; }
+            if (equal) { found = i; count++; }
+        }
+        if (count != 1) throw new InvalidOperationException("Expected exactly one " + label + " pattern, found " + count);
+        return found;
+    }
+
+    static string Hash(byte[] data)
+    {
+        using (SHA256 sha = SHA256.Create())
+            return BitConverter.ToString(sha.ComputeHash(data)).Replace("-", "").ToLowerInvariant();
+    }
+
+    static byte[] Hex(string value)
+    {
+        byte[] bytes = new byte[value.Length / 2];
+        for (int i = 0; i < bytes.Length; i++) bytes[i] = Convert.ToByte(value.Substring(i * 2, 2), 16);
+        return bytes;
+    }
+}

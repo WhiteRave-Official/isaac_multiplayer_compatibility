@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<metadata>
+<name>Isaac Multiplayer Compatibility</name>
+<directory>isaac_multiplayer_compatibility</directory>
+<id>0</id>
+<description>Requires REPENTOGON. Installs the modded Online compatibility profile and provides desync diagnostics.</description>
+<version>0.4.15</version>
+<visibility>Private</visibility>
+<tag id="Lua"/>
+</metadata>
+
+
+
+
+
+
+
+

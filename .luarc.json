@@ -1,0 +1,18 @@
+{
+  "$schema": "https://raw.githubusercontent.com/LuaLS/vscode-lua/master/setting/schema.json",
+  "runtime.version": "LuaJIT",
+  "runtime.path": [
+    "?.lua",
+    "?/init.lua"
+  ],
+  "workspace.checkThirdParty": false,
+  "diagnostics.disable": [
+    "duplicate-set-field",
+    "lowercase-global",
+    "need-check-nil",
+    "param-type-mismatch",
+    "undefined-field",
+    "undefined-global"
+  ],
+  "telemetry.enable": false
+}
