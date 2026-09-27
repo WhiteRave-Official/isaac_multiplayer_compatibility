@@ -1,16 +1,18 @@
 local StageAPIRNG = {}
 
-function StageAPIRNG.new(context, online, rngService)
+function StageAPIRNG.new(context, online, rngService, performance)
     local self = {}
-    local rawMathRandom = math.random
-    local rawMathRandomSeed = math.randomseed
-    local rawRandomVector = RandomVector
-    local rawRandom = Random
     local streams = {}
     local wrappedCallbacks = setmetatable({}, { __mode = "k" })
     local callbackHooksInstalled = false
     local installLogged = false
     local nextHandlerOrdinal = {}
+
+    local function isLocalOnlyCallback(callbackID)
+        local name = tostring(callbackID)
+        return name:find("RENDER", 1, true) ~= nil
+            or name:find("HUD", 1, true) ~= nil
+    end
 
     local function stableValue(value)
         if value == nil then return "nil" end
@@ -75,74 +77,24 @@ function StageAPIRNG.new(context, online, rngService)
         return stream, key
     end
 
-    local function callRawMathRandom(lower, upper)
-        if lower == nil then return rawMathRandom() end
-        if upper == nil then return rawMathRandom(lower) end
-        return rawMathRandom(lower, upper)
-    end
-
-    local function deterministicMathRandom(stream, lower, upper)
-        if lower == nil then return stream:RandomFloat() end
-        if upper == nil then
-            if type(lower) ~= "number" or lower < 1 or lower % 1 ~= 0 then
-                return callRawMathRandom(lower)
-            end
-            return stream:RandomInt(lower) + 1
-        end
-        if type(lower) ~= "number" or type(upper) ~= "number"
-        or lower % 1 ~= 0 or upper % 1 ~= 0 or upper < lower then
-            return callRawMathRandom(lower, upper)
-        end
-        return lower + stream:RandomInt(upper - lower + 1)
-    end
-
-    local function deterministicRandom(stream)
-        return stream:RandomInt(65536) * 65536 + stream:RandomInt(65536)
-    end
-
-    local function wrap(original, identity)
+    local function wrap(original, identity, metricName)
         return function(...)
             if not online.isConnected() then return original(...) end
 
+            local profiling = performance and performance.isDetailed()
+            local sampled = profiling and performance.shouldSample()
+            local started = sampled and performance.begin()
+            if profiling then performance.count(metricName) end
             local stream, streamKey = streamFor(identity, ...)
-            local previousMathRandom = math.random
-            local previousMathRandomSeed = math.randomseed
-            local previousRandomVector = RandomVector
-            local previousRandom = Random
-            local previousRNG = RNG
-
-            math.random = function(lower, upper)
-                return deterministicMathRandom(stream, lower, upper)
-            end
-            math.randomseed = function(seed)
-                stream:SetSeed(rngService.stableSeed(
-                    streamKey .. ":manual:" .. tostring(seed)), 35)
-            end
-            RandomVector = function()
-                return Vector.FromAngle(stream:RandomFloat() * 360)
-            end
-            Random = function()
-                return deterministicRandom(stream)
-            end
-            RNG = function(seed, shift)
-                if seed ~= nil then return rngService.construct(seed, shift) end
-                return rngService.construct(deterministicRandom(stream), shift)
-            end
-
-            local errorHandler = debug and debug.traceback or tostring
-            local result = table.pack(xpcall(original, errorHandler, ...))
-            math.random = previousMathRandom
-            math.randomseed = previousMathRandomSeed
-            RandomVector = previousRandomVector
-            Random = previousRandom
-            RNG = previousRNG
-            if not result[1] then error(result[2], 0) end
-            return table.unpack(result, 2, result.n)
+            local result = rngService.scope(stream, streamKey, original, ...)
+            if sampled then performance.sample(metricName, started) end
+            return table.unpack(result, 1, result.n)
         end
     end
 
     local function wrapRecord(callbackID, callback)
         if callback.ModID ~= "FiendFolio"
+        or isLocalOnlyCallback(callbackID)
         or wrappedCallbacks[callback]
         or type(callback.Function) ~= "function" then
             return false
@@ -152,7 +104,8 @@ function StageAPIRNG.new(context, online, rngService)
         nextHandlerOrdinal[callbackID] = ordinal
         callback.Function = wrap(
             callback.Function,
-            callbackIdentity(callbackID, ordinal, callback))
+            callbackIdentity(callbackID, ordinal, callback),
+            "ff_stageapi." .. tostring(callbackID))
         wrappedCallbacks[callback] = true
         return true
     end
@@ -209,6 +162,7 @@ function StageAPIRNG.new(context, online, rngService)
     end
 
     function self.start()
+        rngService.installGlobals()
         installCallbackHook()
         return self.install()
     end

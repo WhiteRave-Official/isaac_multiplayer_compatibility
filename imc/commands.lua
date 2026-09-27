@@ -1,6 +1,6 @@
 local Commands = {}
 
-function Commands.new(context, online, rngService, tracer, overlay)
+function Commands.new(context, online, rngService, tracer, overlay, performance)
     local self = {}
 
     local function words(text)
@@ -30,6 +30,18 @@ function Commands.new(context, online, rngService, tracer, overlay)
         elseif action == "overlay" and (args[2] == "on" or args[2] == "off") then
             overlay.setEnabled(args[2] == "on")
             context.console("overlay=" .. tostring(overlay.isEnabled()))
+        elseif action == "perf" then
+            local mode = string.lower(args[2] or "now")
+            if mode == "on" or mode == "off" then
+                performance.setEnabled(mode == "on")
+                context.console("perf=" .. tostring(performance.isEnabled()))
+            elseif mode == "detail" and (args[3] == "on" or args[3] == "off") then
+                performance.setDetailed(args[3] == "on")
+                context.console("perf_detail=" .. tostring(performance.isDetailed()))
+            else
+                performance.report("manual")
+                context.console("performance report written")
+            end
         elseif action == "rng" then
             local records = rngService.records()
             context.console("rng streams=" .. tostring(#records))
@@ -38,7 +50,7 @@ function Commands.new(context, online, rngService, tracer, overlay)
                     index, record.seed, record.shift, record.references, record.identity))
             end
         else
-            context.console("imc status | snapshot | dump | rng | trace on/off | overlay on/off")
+            context.console("imc status | snapshot | dump | rng | perf [now/on/off/detail on|off] | trace on/off | overlay on/off")
         end
     end
 

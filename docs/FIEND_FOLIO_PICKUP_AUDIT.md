@@ -7,178 +7,187 @@ item-use and MCM patches are intentionally out of scope.
 
 ## Existing coverage
 
-- `callback_rng.lua` replaces `math.random`, `math.randomseed`, `Random`,
-  `RandomVector` and newly constructed `RNG()` while a Fiend Folio callback is
-  running online.
-- pickup_pool_sync.lua sorts Fiend Folio custom pools after their native
-  unlock predicates build them. It does not force locked content open.
-- `token_replacement_sync.lua` repairs the chest-to-token replacement race.
-- `card_replacement_sync.lua`, `glass_dice_selection.lua`, `glass_d2.lua` and
-  the Glass D20 fixes cover the already observed card/dice desyncs.
+- callback_rng.lua replaces math.random, math.randomseed, Random, RandomVector
+  and newly constructed RNG objects while an FF callback runs online.
+- effective_profile.lua routes direct FF achievement checks through the same
+  effective PersistentGameData profile used by vanilla Online.
+- pickup_pool_sync.lua sorts custom pools after native unlock predicates build
+  them. It does not force locked content open.
+- token_replacement_sync.lua repairs the chest-to-token replacement race.
+- card_replacement_sync.lua, glass_dice_selection.lua, glass_d2.lua and the
+  Glass D20 fixes cover already observed card and dice desyncs.
 
-Calls covered by those patches are not listed as new defects below.
+Effective-profile coverage is conditional on both peers logging identical
+values in FF_EFFECTIVE_ACHIEVEMENT_PROFILE_ACTIVE. Until the vanilla count,
+Fiend Folio count and profile hash match in a real Online test, availability
+items below remain verification-pending rather than fully closed.
 
-The former Online all-unlocked substitutions have been removed. Until IMC can
-provide every peer with one shared effective achievement profile, native Fiend
-Folio unlock checks remain local and are therefore still a desync risk when
-players have different unlock progress.
-
-## Critical: deterministic gameplay can differ
+## Availability covered by the effective profile
 
 ### Run pill set
 
-Source: `ffscripts/erfly/pickups/ffpillcolors.lua`
+Source: ffscripts/erfly/pickups/ffpillcolors.lua
 
-`newGamePillShit` builds the seeded run pill pool after checking local vanilla
-and Fiend Folio achievements. Equal RNG seeds do not help when peers construct
-different candidate arrays. The resulting pill identities and replacement map
-can differ for the entire run.
+newGamePillShit checks the vanilla EVERYTHING_IS_TERRIBLE achievement and the
+Fiend Folio SALOON achievement. Both now read the vanilla-selected effective
+profile. Candidate arrays use fixed ipairs ordering.
 
-Required patch: candidate list from the shared effective Online achievement profile, plus canonical ordering.
+Status: covered, pending matching peer profile hashes.
 
 ### Soul Shard generation
 
-Source: `ffscripts/taiga/pickups/soulShards.lua`
+Source: ffscripts/taiga/pickups/soulShards.lua
 
-Natural pickup replacement, shop replacement and special super-secret rooms
-are gated by local Fiend Folio achievements. The actual rolls are seeded, but
-one peer can execute them while another uses chance `-1`.
+Natural replacement, shop replacement and special-room gates use Fiend Folio
+achievement objects. Direct Achievement:IsUnlocked checks now read the
+effective profile Online.
 
-Required patch: shared effective Online availability predicate while preserving all
-Soul Shard mechanics and seeded rolls.
+Status: covered, pending matching peer profile hashes.
 
-### Glass Chest cards
+### Glass Chest cards and outcomes
 
-Source: `ffscripts/erfly/pickups/glasschest.lua`
+Source: ffscripts/erfly/pickups/glasschest.lua
 
-Normal pickup outcomes are already normalized through `RandomChestOutcomes`,
-but rune, soul-card and glass-die branches still call `IsCardUnlocked` and
-`IsGlassDiceUnlocked` directly. Different unlock profiles alter fallback
-branches and also consume a different number of RNG values.
+Vanilla and FF outcome predicates now share PersistentGameData. Card checks use
+IsCardUnlocked, and Glass Dice checks ultimately use the same registered
+FF achievement IDs. Glass Dice selection is separately sorted and seeded by
+glass_dice_selection.lua.
 
-Required patch: card/die availability from the shared effective Online achievement profile.
+Status: covered, pending matching peer profile hashes. The old all-unlocked
+RandomChestOutcomes substitution is gone and is no longer required if the
+effective profile matches.
 
 ### Blood Sack, Trash Bag and 52 Deck
 
-Source: `ffscripts/mini/pickups/blood_sack.lua`
+Source: ffscripts/mini/pickups/blood_sack.lua
 
-Blood Sack and Trash Bag construct heart candidates using local vanilla and
-Fiend Folio achievements. 52 Deck calls `GetWeightedUnlockedCard`, which has
-the same candidate-list problem. Callback RNG makes the random calls stable,
-but cannot make different lists equal.
+Vanilla heart checks read PersistentGameData; FF heart and card checks now read
+the same effective profile. Candidate tables are fixed arrays and their random
+calls are callback-covered or explicitly seeded.
 
-Required patch: heart and card lists from the shared effective Online achievement profile.
+Status: covered, pending matching peer profile hashes.
 
 ### Dire Chest heart payout
 
-Source: `ffscripts/erfly/pickups/direchest.lua`
+Source: ffscripts/erfly/pickups/direchest.lua
 
-The same seeded Dire Chest roll produces an Immoral Heart or a fallback black
-heart depending on the local `IMMORAL_HEART` unlock.
+IMMORAL_HEART:IsUnlocked now reads the effective profile Online, so both peers
+choose the same Immoral Heart or fallback branch.
 
-Required patch: payout availability from the shared effective Online achievement profile. Do not remove the payout
-branch or replace the chest mechanic.
+Status: covered, pending matching peer profile hashes.
+
+### Partial coverage
+
+- Medley and Golden Cursed Penny unlock gates now use the effective profile.
+  Position generation remains unsafe.
+- Engine Chest Golden Battery availability now uses the effective profile.
+  Active-slot traversal remains unsafe.
+
+## Critical remaining defects
 
 ### Medley Penny respawn
 
-Source: `ffscripts/xalum/pickups/medley_penny.lua`
+Source: ffscripts/xalum/pickups/medley_penny.lua
 
-The pickup uses `Isaac.GetRandomPosition()` to choose the new sticky penny
-position. That engine RNG API is not intercepted by `callback_rng.lua`.
-Additionally, initial Medley/Golden Cursed morph decisions depend on local
-achievements.
+The pickup uses Isaac.GetRandomPosition to choose the new sticky-penny
+position. This engine RNG API is outside callback_rng.lua.
 
-Required patch: derive the respawn position from the pickup `InitSeed`/drop RNG
-and use availability from the shared effective Online achievement profile.
+Required patch: derive the position from the pickup InitSeed or drop RNG
+without changing the respawn mechanic.
 
 ### Penny That Doubles In Size Every Day
 
-Source: `ffscripts/ferrium/items/pickups/thepenny.lua`
+Source: ffscripts/ferrium/items/pickups/thepenny.lua
 
-Collision size and sprite scale are derived from each machine's `os.time()` and
-locally stored creation timestamp. This is wall-clock state, not run state.
-Peers can cross the day threshold at different ticks or have different clocks.
+Collision size and sprite scale use os.time and a locally stored creation
+timestamp. Different clocks or second-boundary timing can produce different
+entity state.
 
-Required patch: synchronize an online age epoch or derive a stable day counter
-without deleting the growth mechanic.
+Required patch: use a deterministic Online age epoch or run-time counter while
+preserving the growth mechanic.
 
-## High risk
+## High-risk remaining defects
 
 ### Lil' Penny reroll repair
 
-Source: `ffscripts/connor/pickups/lil_penny.lua`
+Source: ffscripts/connor/pickups/lil_penny.lua
 
 D20 and several cards remove pickups and recreate them one input callback
 later. Exact-position matching, frame-age checks and delayed scheduling make
 this sensitive to entity order and callback timing.
 
-Patch after a reproducing log: preserve the original entity identity/state or
-use a deterministic queued replacement keyed by `InitSeed`.
+Required action: patch after a reproducing log, using a deterministic queued
+replacement keyed by InitSeed.
 
-### Engine Chest
+### Engine Chest active slots
 
-Source: `ffscripts/ferrium/items/pickups/enginechest.lua`
+Source: ffscripts/ferrium/items/pickups/enginechest.lua
 
-Most selection uses `GetDropRNG`, but Golden Battery fallback depends on a
-local vanilla achievement. Active slots are traversed with `pairs`, which is
-unsafe if more than one eligible slot affects a state transition.
+Eligible active items are stored by slot and then traversed with pairs.
+Iteration order can change which active item loses charge first.
 
-Required patch: battery availability from the shared effective Online achievement profile and sorted active-slot order.
+Required patch: traverse an explicit ordered slot list.
 
 ### Spare Eraser drops
 
-Source: `ffscripts/catinsurance/pickups/spare_eraser.lua`
+Source: ffscripts/catinsurance/pickups/spare_eraser.lua
 
-Drop chance uses `GetDropRNG`, but spawn velocity comes from
-`EntityPickup.GetRandomPickupVelocity`, an engine random helper outside the
-current callback RNG interception.
+Drop chance uses GetDropRNG, but spawn velocity uses
+EntityPickup.GetRandomPickupVelocity, which is outside callback RNG.
 
-Required patch: deterministic velocity from the source pickup/drop RNG.
+Required patch: derive velocity from the source pickup drop RNG.
 
 ### Shared fractional resources and Platinum Credit
 
 Sources:
 
-- `ffscripts/connor/pickups/lil_penny.lua`
-- `ffscripts/connor/pickups/platinum_penny.lua`
-- `ffscripts/xalum/pickups/fractional_bombs.lua`
-- `ffscripts/xalum/pickups/fractional_keys.lua`
-- `ffscripts/xalum/pickups/fractional_mana.lua`
+- ffscripts/connor/pickups/lil_penny.lua
+- ffscripts/connor/pickups/platinum_penny.lua
+- ffscripts/xalum/pickups/fractional_bombs.lua
+- ffscripts/xalum/pickups/fractional_keys.lua
+- ffscripts/xalum/pickups/fractional_mana.lua
 
-These systems store one run-global fractional value and frequently apply it to
-`Isaac.GetPlayer()` rather than the player that collected/owns the resource.
-This is deterministic in a simple shared-resource run, but ownership becomes
-ambiguous with multiple real characters. Treat as a multiplayer correctness
-risk, not an RNG defect.
+These systems store run-global fractional values and frequently apply them to
+Isaac.GetPlayer rather than the player that collected or owns the resource.
+This is primarily a multiplayer ownership defect, not an RNG defect.
 
-## Currently low risk / covered
+Required action: define shared-versus-per-player ownership semantics before
+changing behavior.
 
-- Firework, Virtuous, Potato and Cursed batteries: gameplay RNG is absent or
-  seeded from the pickup `InitSeed`.
-- Potato Sack and Drug Baggie: gameplay selection uses `GetDropRNG`; remaining
-  random calls are covered by callback RNG.
-- Penny variants: use each penny's `GetDropRNG`.
-- Token pickup: replacement race already has a dedicated patch.
-- Shop Chest and most Glass/Dire/Engine Chest random vectors: direct FF
-  callback randomness is covered by callback RNG.
-- Copper bomb pickup conversion: seeded/stateful behavior is callback-covered;
-  sound pitch and smoke randomness are visual only.
-- Pickup render/HUD callbacks are not gameplay defects unless they mutate
-  entity/player state. Their visual use of local player data is acceptable.
+## Currently low risk or covered
+
+- Firework, Virtuous, Potato and Cursed batteries use absent or seeded gameplay
+  RNG.
+- Potato Sack and Drug Baggie use GetDropRNG; remaining random calls are
+  callback-covered.
+- Standard penny variants use each penny's GetDropRNG.
+- Token pickup replacement has a dedicated race-condition patch.
+- Shop Chest and most Glass, Dire and Engine Chest random vectors are
+  callback-covered.
+- Copper bomb conversion is callback-covered; sound pitch and smoke randomness
+  are visual only.
+- Render and HUD callbacks are not gameplay defects unless they mutate
+  simulation state.
 
 ## Patch order
 
-1. Shared-profile pickup availability: pills, Soul Shards, Glass Chest cards,
-   sacks/decks, Dire Chest and Engine Chest.
-2. Deterministic external random APIs: Medley position and Spare Eraser
-   velocity.
-3. Wall-clock replacement for the growing penny.
-4. Reproduce and then harden Lil' Penny remove/recreate behavior.
-5. Decide resource ownership semantics for fractional resources and Platinum
-   Credit before changing them.
+1. Run an Online profile test and compare vanilla count, Fiend Folio count and
+   profile hash between both peers.
+2. Patch Medley Penny position and Spare Eraser velocity.
+3. Replace the growing penny wall-clock dependency.
+4. Order Engine Chest active-slot traversal.
+5. Reproduce and harden Lil' Penny replacement.
+6. Decide ownership semantics for fractional resources and Platinum Credit.
 
-Each patch should live under a pickup-specific category and log one install
-marker. No patch may disable the original pickup mechanic merely to avoid a
-desync.
+Each patch must stay in its pickup-specific module and preserve the original
+mechanic. No content or reward branch may be disabled to avoid a desync.
+## Implemented in IMC 0.4.21
 
+- Medley Penny respawn positions are derived from the pickup seed.
+- Growing pennies use a synchronized gameplay-frame age while Online is active.
+- Spare Eraser launch velocity is derived from the source pickup seed.
+- Engine Chest active-slot traversal is ordered by the Online callback `pairs` adapter.
+- Lil' Penny D20 restoration uses an IMC-owned one-frame queue sorted by `InitSeed`; card repairs sort every entity set before replacement.
+- Fractional resource payouts resolve the callback owner instead of blindly using `Isaac.GetPlayer()`.
 
+All adapters are Online-only. Offline Fiend Folio behavior remains unchanged.

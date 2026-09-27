@@ -1,12 +1,9 @@
 local CallbackRNG = {}
 
-function CallbackRNG.new(context, online, rngService)
+function CallbackRNG.new(context, online, rngService, performance)
     local self = {}
-    local rawMathRandom = math.random
-    local rawMathRandomSeed = math.randomseed
-    local rawRandomVector = RandomVector
-    local rawRandom = Random
     local streams = {}
+    local entityIdentities = setmetatable({}, { __mode = "k" })
     local wrappedCallbacks = setmetatable({}, { __mode = "k" })
     local wrappersByOriginal = setmetatable({}, { __mode = "k" })
     local originalByWrapper = setmetatable({}, { __mode = "k" })
@@ -16,17 +13,44 @@ function CallbackRNG.new(context, online, rngService)
     local installLogged = false
     local nextHandlerOrdinal = {}
     local installing = false
+    local callbackNames = {}
+    local bypassCallbacks = {}
+
+    local function isLocalOnlyCallback(name)
+        return name == "MC_INPUT_ACTION"
+            or name == "MC_GET_SHADER_PARAMS"
+            or name == "MC_PRE_GET_LIGHTING_ALPHA"
+            or name == "MC_PLAYER_GET_HEART_LIMIT"
+            or name == "MC_PLAYER_GET_ACTIVE_MAX_CHARGE"
+            or name:find("RENDER", 1, true) ~= nil
+    end
+
+    for name, id in pairs(ModCallbacks) do
+        if type(name) == "string" and type(id) == "number" then
+            if not callbackNames[id] or name < callbackNames[id] then
+                callbackNames[id] = name
+            end
+            if isLocalOnlyCallback(name) then
+                bypassCallbacks[id] = true
+            end
+        end
+    end
 
     local function argumentIdentity(...)
         for index = 1, select("#", ...) do
             local value = select(index, ...)
             if type(value) == "userdata" then
+                local cached = entityIdentities[value]
+                if cached then return cached end
+
                 local ok, seed = pcall(function() return value.InitSeed end)
                 if ok and type(seed) == "number" and seed ~= 0 then
                     local entityType = context.safe(0, function() return value.Type end)
                     local variant = context.safe(0, function() return value.Variant end)
                     local subtype = context.safe(0, function() return value.SubType end)
-                    return table.concat({entityType, variant, subtype, seed}, ".")
+                    local identity = table.concat({entityType, variant, subtype, seed}, ".")
+                    entityIdentities[value] = identity
+                    return identity
                 end
             end
         end
@@ -34,14 +58,31 @@ function CallbackRNG.new(context, online, rngService)
     end
 
     local function callbackIdentity(callbackID, handlerOrdinal, callback)
+        local param = callback.Param
+        if param == nil then
+            param = "none"
+        elseif type(param) ~= "number" and type(param) ~= "string" and type(param) ~= "boolean" then
+            -- Custom callback parameters can be table-backed bitsets. Their addresses
+            -- differ between peers, while the registration ordinal is stable.
+            param = type(param)
+        end
         return table.concat({
-            callbackID,
-            handlerOrdinal,
-            callback.AddOrder or 0,
-            callback.Param == nil and "none" or callback.Param
+            tostring(callbackNames[callbackID] or callbackID),
+            tostring(handlerOrdinal),
+            tostring(callback.AddOrder or 0),
+            tostring(param)
         }, ":")
     end
 
+    local function isVoidCallback(callbackID)
+        local name = callbackNames[callbackID] or ""
+        return name == "MC_POST_UPDATE"
+            or name == "MC_NPC_UPDATE"
+            or name == "MC_FAMILIAR_UPDATE"
+            or name == "MC_POST_ENTITY_REMOVE"
+            or name == "MC_POST_FIRE_TEAR"
+            or name:match("^MC_POST_.+_UPDATE$") ~= nil
+    end
     local function streamFor(identity, ...)
         local key = identity .. ":" .. argumentIdentity(...)
         local stream = streams[key]
@@ -52,69 +93,24 @@ function CallbackRNG.new(context, online, rngService)
         return stream, key
     end
 
-    local function callRawMathRandom(lower, upper)
-        if lower == nil then return rawMathRandom() end
-        if upper == nil then return rawMathRandom(lower) end
-        return rawMathRandom(lower, upper)
-    end
-
-    local function deterministicMathRandom(stream, lower, upper)
-        if lower == nil then return stream:RandomFloat() end
-        if upper == nil then
-            if type(lower) ~= "number" or lower < 1 or lower % 1 ~= 0 then
-                return callRawMathRandom(lower)
-            end
-            return stream:RandomInt(lower) + 1
-        end
-        if type(lower) ~= "number" or type(upper) ~= "number"
-        or lower % 1 ~= 0 or upper % 1 ~= 0 or upper < lower then
-            return callRawMathRandom(lower, upper)
-        end
-        return lower + stream:RandomInt(upper - lower + 1)
-    end
-
-    local function deterministicRandom(stream)
-        return stream:RandomInt(65536) * 65536 + stream:RandomInt(65536)
-    end
-
-    local function wrap(original, identity)
+    local function wrap(original, identity, metricName, discardResult)
         return function(owner, ...)
             if not online.isConnected() then return original(owner, ...) end
 
+            local profiling = performance and performance.isDetailed()
+            local sampled = profiling and performance.shouldSample()
+            local started = sampled and performance.begin()
+            if profiling then performance.count(metricName) end
             local stream, streamKey = streamFor(identity, ...)
-            local previousMathRandom = math.random
-            local previousMathRandomSeed = math.randomseed
-            local previousRandomVector = RandomVector
-            local previousRandom = Random
-            local previousRNG = RNG
-
-            math.random = function(lower, upper)
-                return deterministicMathRandom(stream, lower, upper)
-            end
-            math.randomseed = function(seed)
-                stream:SetSeed(rngService.stableSeed(
-                    streamKey .. ":manual:" .. tostring(seed)), 35)
-            end
-            RandomVector = function()
-                return Vector.FromAngle(stream:RandomFloat() * 360)
-            end
-            Random = function()
-                return deterministicRandom(stream)
-            end
-            RNG = function(seed, shift)
-                if seed ~= nil then return rngService.construct(seed, shift) end
-                return rngService.construct(deterministicRandom(stream), shift)
+            if discardResult then
+                rngService.scopeVoid(stream, streamKey, original, owner, ...)
+                if sampled then performance.sample(metricName, started) end
+                return
             end
 
-            local errorHandler = debug and debug.traceback or tostring
-            local result = table.pack(xpcall(original, errorHandler, owner, ...))
-            math.random = previousMathRandom
-            math.randomseed = previousMathRandomSeed
-            RandomVector = previousRandomVector
-            Random = previousRandom
-            RNG = previousRNG
-            if not result[1] then error(result[2], 0) end
-            return table.unpack(result, 2, result.n)
+            local result = rngService.scope(stream, streamKey, original, owner, ...)
+            if sampled then performance.sample(metricName, started) end
+            return table.unpack(result, 1, result.n)
         end
     end
 
@@ -131,7 +127,10 @@ function CallbackRNG.new(context, online, rngService)
     local function createWrapper(callbackID, callback, original)
         local handlerOrdinal = (nextHandlerOrdinal[callbackID] or 0) + 1
         nextHandlerOrdinal[callbackID] = handlerOrdinal
-        local wrapper = wrap(original, callbackIdentity(callbackID, handlerOrdinal, callback))
+        local wrapper = wrap(original,
+            callbackIdentity(callbackID, handlerOrdinal, callback),
+            "ff_callback." .. (callbackNames[callbackID] or tostring(callbackID)),
+            isVoidCallback(callbackID))
         rememberWrapper(original, wrapper)
         return wrapper
     end
@@ -141,16 +140,34 @@ function CallbackRNG.new(context, online, rngService)
         installing = true
 
         local callbackIDs, seen = {}, {}
-        for _, callbackID in pairs(ModCallbacks) do
-            if type(callbackID) == "number" and not seen[callbackID] then
-                seen[callbackID] = true
-                callbackIDs[#callbackIDs + 1] = callbackID
+        local function collectCallbacks(source, prefix)
+            if type(source) ~= "table" then return end
+            for name, callbackID in pairs(source) do
+                local idType = type(callbackID)
+                if (idType == "number" or idType == "string" or idType == "table")
+                and name ~= "__META_RELOADDETECTOR"
+                and not tostring(name):find("RENDER", 1, true)
+                and not tostring(name):find("HUD", 1, true)
+                and not seen[callbackID] then
+                    seen[callbackID] = true
+                    callbackNames[callbackID] = callbackNames[callbackID]
+                        or (prefix .. "." .. tostring(name))
+                    callbackIDs[#callbackIDs + 1] = callbackID
+                end
             end
         end
-        table.sort(callbackIDs)
+
+        collectCallbacks(ModCallbacks, "ModCallbacks")
+        collectCallbacks(TearFlagsLib and TearFlagsLib.Callback, "TearFlagsLib")
+        collectCallbacks(FiendFolio and FiendFolio.CALLBACK, "FiendFolio")
+        table.sort(callbackIDs, function(a, b)
+            return tostring(callbackNames[a] or a) < tostring(callbackNames[b] or b)
+        end)
 
         local total = 0
         local newlyWrapped = 0
+        local skipped = 0
+        local skippedCallbackIDs = {}
         local byCallback = {}
         for _, callbackID in ipairs(callbackIDs) do
             local callbacks = context.safe({}, function()
@@ -158,17 +175,22 @@ function CallbackRNG.new(context, online, rngService)
             end)
             for _, callback in ipairs(callbacks) do
                 if callback.Mod == FiendFolio then
-                    local fn = callback.Function
-                    if type(fn) == "function" and originalByWrapper[fn] then
-                        wrappedCallbacks[callback] = true
-                    elseif not wrappedCallbacks[callback] and type(fn) == "function" then
-                        callback.Function = createWrapper(callbackID, callback, fn)
-                        wrappedCallbacks[callback] = true
-                        newlyWrapped = newlyWrapped + 1
-                    end
-                    if wrappedCallbacks[callback] then
-                        total = total + 1
-                        byCallback[callbackID] = (byCallback[callbackID] or 0) + 1
+                    if bypassCallbacks[callbackID] then
+                        skipped = skipped + 1
+                        skippedCallbackIDs[callbackID] = true
+                    else
+                        local fn = callback.Function
+                        if type(fn) == "function" and originalByWrapper[fn] then
+                            wrappedCallbacks[callback] = true
+                        elseif not wrappedCallbacks[callback] and type(fn) == "function" then
+                            callback.Function = createWrapper(callbackID, callback, fn)
+                            wrappedCallbacks[callback] = true
+                            newlyWrapped = newlyWrapped + 1
+                        end
+                        if wrappedCallbacks[callback] then
+                            total = total + 1
+                            byCallback[callbackID] = (byCallback[callbackID] or 0) + 1
+                        end
                     end
                 end
             end
@@ -186,9 +208,11 @@ function CallbackRNG.new(context, online, rngService)
         table.sort(records, function(a, b) return a.identity < b.identity end)
         rngService.setRecords(records)
         if not installLogged or newlyWrapped > 0 then
+            local skippedIDCount = 0
+            for _ in pairs(skippedCallbackIDs) do skippedIDCount = skippedIDCount + 1 end
             context.log(string.format(
-                "FF_CALLBACK_RNG_PATCHED handlers=%d callback_ids=%d new=%d",
-                total, #records, newlyWrapped))
+                "FF_CALLBACK_RNG_PATCHED handlers=%d callback_ids=%d new=%d skipped_local=%d skipped_ids=%d",
+                total, #records, newlyWrapped, skipped, skippedIDCount))
             installLogged = true
         end
         installing = false
@@ -199,7 +223,8 @@ function CallbackRNG.new(context, online, rngService)
         if callbackHooksInstalled then return end
 
         Isaac.AddPriorityCallback = function(mod, callbackID, priority, fn, param)
-            if mod ~= FiendFolio or type(fn) ~= "function" or originalByWrapper[fn] then
+            if mod ~= FiendFolio or bypassCallbacks[callbackID]
+            or type(fn) ~= "function" or originalByWrapper[fn] then
                 return rawAddPriorityCallback(mod, callbackID, priority, fn, param)
             end
 
@@ -225,12 +250,14 @@ function CallbackRNG.new(context, online, rngService)
     end
 
     function self.start()
+        rngService.installGlobals()
         installCallbackHooks()
         return self.install()
     end
 
     function self.reset()
         streams = {}
+        entityIdentities = setmetatable({}, { __mode = "k" })
     end
 
     return self

@@ -1,4 +1,4 @@
-﻿param([string]$LauncherPath, [switch]$Deferred)
+param([string]$LauncherPath, [switch]$Deferred)
 
 $mutex = [Threading.Mutex]::new($false, "Local\IsaacMultiplayerCompatibilitySetup")
 if (-not $mutex.WaitOne(0)) { Write-Host "IMC bootstrap is already running."; exit 0 }
@@ -120,7 +120,7 @@ if ((Test-Path -LiteralPath $dllPath) -and (Test-Path -LiteralPath $exePath)) {
 }
 
 $running = Get-Process -Name "isaac-ng", "REPENTOGONLauncher" -ErrorAction SilentlyContinue
-if ($running -and -not $Deferred) { throw "Close Isaac and REPENTOGON Launcher, then run setup.cmd again." }
+if ($running -and -not $Deferred) { throw "Close Isaac and REPENTOGON Launcher, then run IMC Online Patch.exe again." }
 if ($running) {
     Write-Host "Isaac or REPENTOGON Launcher is running; patching is deferred until both processes close."
     do {
@@ -130,7 +130,7 @@ if ($running) {
 }
 
 if (-not (Test-Path -LiteralPath (Join-Path $gameRoot "Repentogon\zhlREPENTOGON.dll"))) {
-    throw "IMC profile was installed to '$profileTarget', but the REPENTOGON runtime is absent. Use Update/Repair Installation in the official launcher, close it, and run setup.cmd again."
+    throw "IMC profile was installed to '$profileTarget', but the REPENTOGON runtime is absent. Use Update/Repair Installation in the official launcher, close it, and run IMC Online Patch.exe again."
 }
 
 & (Join-Path $profileTarget "patch_repentogon.ps1") apply -GameRoot $gameRoot

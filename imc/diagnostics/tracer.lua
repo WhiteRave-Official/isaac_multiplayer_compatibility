@@ -1,13 +1,15 @@
 local Tracer = {}
 
-function Tracer.new(context, snapshot)
+function Tracer.new(context, snapshot, performance)
     local self = {}
-    local interval, ringLimit = 30, 240
+    local interval, ringLimit = 300, 24
     local enabled = true
     local lastDigest, lastFrame, ring = "none", -1, {}
 
     function self.detailed(reason)
+        local started = performance and performance.begin()
         local summary, digest, players, entities = snapshot.capture(true)
+        if performance then performance.finish("imc.snapshot_detailed", started) end
         context.log("SNAPSHOT_BEGIN reason=" .. reason .. " " .. summary)
         for i, value in ipairs(players) do
             local player = Isaac.GetPlayer(i - 1)
@@ -30,7 +32,9 @@ function Tracer.new(context, snapshot)
     end
 
     local function checkpoint()
+        local started = performance and performance.begin()
         local summary, digest = snapshot.capture(false)
+        if performance then performance.finish("imc.snapshot_checkpoint", started) end
         lastDigest, lastFrame = digest, context.game:GetFrameCount()
         ring[#ring + 1] = summary
         if #ring > ringLimit then table.remove(ring, 1) end

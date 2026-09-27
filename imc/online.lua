@@ -23,7 +23,10 @@ function Online.new(context)
     end
 
     function self.connection()
-        return calculateConnection()
+        if cachedFrame ~= context.game:GetFrameCount() then
+            calculateConnection()
+        end
+        return cachedOnline, cachedLocals, cachedRemotes
     end
 
     function self.isConnected()
