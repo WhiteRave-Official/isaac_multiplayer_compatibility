@@ -1,7 +1,8 @@
 cmake_minimum_required(VERSION 3.20)
 project(IMCNative LANGUAGES CXX)
 
-set(IMC_NATIVE_VERSION "0.4.3")
+set(IMC_NATIVE_VERSION "0.5.0")
+string(REPLACE "." "," IMC_NATIVE_VERSION_COMMAS "${IMC_NATIVE_VERSION}")
 set(IMC_NATIVE_BUILD_KIND "final" CACHE STRING "Native core build channel")
 execute_process(
   COMMAND git rev-parse --short=12 HEAD
@@ -34,7 +35,11 @@ endforeach()
 
 configure_file(src/Version.rc.in Version.rc @ONLY)
 
-add_library(zhlIMC SHARED src/NativeCore.cpp src/CommandSync.cpp "${CMAKE_CURRENT_BINARY_DIR}/Version.rc")
+add_library(zhlIMC SHARED
+  src/NativeCore.cpp
+  src/CommandSync.cpp
+  src/EosCommandTransport.cpp
+  "${CMAKE_CURRENT_BINARY_DIR}/Version.rc")
 target_include_directories(zhlIMC PRIVATE
   "${REPENTOGON_SOURCE}/include"
   "${REPENTOGON_SOURCE}/libzhl"

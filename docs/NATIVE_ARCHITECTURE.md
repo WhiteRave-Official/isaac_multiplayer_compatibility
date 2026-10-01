@@ -11,7 +11,7 @@ IMC uses a hybrid architecture. REPENTOGON loads `zhlIMC.dll`; gameplay-specific
 
 ## Runtime contract
 
-The core exports `ModInit` for REPENTOGON and `IMC_GetBuildId` for runtime diagnostics. Lua receives `IMCNative` ABI 2:
+The core exports `ModInit` for REPENTOGON and `IMC_GetBuildId` for runtime diagnostics. Lua receives `IMCNative` ABI 3:
 
 - `WrapCallback(function, identity, discardResult, source)`
 - `SetMode(OFF/AUDIT/ONLINE)`
@@ -19,6 +19,10 @@ The core exports `ModInit` for REPENTOGON and `IMC_GetBuildId` for runtime diagn
 - `ProfilerSnapshot()`
 - `ResetProfiler()`
 - `AuditSnapshot()` / `ResetAudit()`
+- `ExecuteDueCommands()`
+
+Online console command delivery is isolated from callback/RNG infrastructure.
+See `docs/COMMAND_SYNC_ARCHITECTURE.md` for the EOS P2P transport contract.
 
 `AUDIT` observes solo callbacks and RNG API usage without changing RNG results or calculating entity hashes. `ONLINE` enables deterministic streams and timing; `OFF` is a direct pass-through.
 

@@ -10,4 +10,5 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-native.p
 
 The build generates a unique `IMC_BuildId` from the native version, build channel, Git commit, and UTC configure timestamp. Install `zhlIMC.dll` beside the other zhl DLLs through `IMC Online Patch.exe`; do not copy it into an unrelated REPENTOGON runtime.
 
-See `docs/NATIVE_ARCHITECTURE.md` for ABI and installer guarantees.
+See `docs/NATIVE_ARCHITECTURE.md` for ABI and installer guarantees, and
+`docs/COMMAND_SYNC_ARCHITECTURE.md` for the EOS P2P command protocol.
