@@ -1,6 +1,6 @@
-local RNGService = {}
+﻿local RNGService = {}
 
-function RNGService.new(context)
+function RNGService.new(context, native)
     local self = {}
     local rawConstructor = RNG
     local rawMathRandom = math.random
@@ -10,12 +10,19 @@ function RNGService.new(context)
     local records = {}
     local activeStream
     local activeKey
+    local contextResolver
     local globalsInstalled = false
 
     local function rawMath(lower, upper)
         if lower == nil then return rawMathRandom() end
         if upper == nil then return rawMathRandom(lower) end
         return rawMathRandom(lower, upper)
+    end
+
+    local function resolvedStream(kind)
+        if activeStream then return activeStream, activeKey end
+        if contextResolver then return contextResolver(kind) end
+        return nil, nil
     end
 
     local function deterministicMath(stream, lower, upper)
@@ -66,24 +73,29 @@ function RNGService.new(context)
         if globalsInstalled then return end
 
         math.random = function(lower, upper)
-            if not activeStream then return rawMath(lower, upper) end
-            return deterministicMath(activeStream, lower, upper)
+            local stream = resolvedStream("math_random")
+            if not stream then return rawMath(lower, upper) end
+            return deterministicMath(stream, lower, upper)
         end
         math.randomseed = function(seed)
-            if not activeStream then return rawMathRandomSeed(seed) end
-            activeStream:SetSeed(self.stableSeed(
-                activeKey .. ":manual:" .. tostring(seed)), 35)
+            local stream, key = resolvedStream("math_randomseed")
+            if not stream then return rawMathRandomSeed(seed) end
+            stream:SetSeed(self.stableSeed(
+                key .. ":manual"), 35)
         end
         RandomVector = function()
-            if not activeStream then return rawRandomVector() end
-            return Vector.FromAngle(activeStream:RandomFloat() * 360)
+            local stream = resolvedStream("random_vector")
+            if not stream then return rawRandomVector() end
+            return Vector.FromAngle(stream:RandomFloat() * 360)
         end
         Random = function()
-            if not activeStream then return rawRandom() end
-            return deterministicRandom(activeStream)
+            local stream = resolvedStream("random")
+            if not stream then return rawRandom() end
+            return deterministicRandom(stream)
         end
         RNG = function(seed, shift)
-            if not activeStream then
+            local stream = resolvedStream("rng_constructor")
+            if not stream then
                 local rng = rawConstructor()
                 if seed ~= nil then
                     local normalized = math.floor(math.abs(tonumber(seed) or 1)) % context.modulus
@@ -92,10 +104,18 @@ function RNGService.new(context)
                 return rng
             end
             if seed ~= nil then return self.construct(seed, shift) end
-            return self.construct(deterministicRandom(activeStream), shift)
+            return self.construct(deterministicRandom(stream), shift)
         end
 
         globalsInstalled = true
+    end
+
+    function self.setContextResolver(resolver)
+        contextResolver = resolver
+    end
+
+    function self.current(kind)
+        return resolvedStream(kind or "deferred_capture")
     end
 
     function self.scope(stream, key, callback, ...)

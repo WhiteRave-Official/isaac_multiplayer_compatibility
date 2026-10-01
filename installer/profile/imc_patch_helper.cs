@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
@@ -14,7 +15,20 @@ internal static class Program
     const string DllPatched = "2ecb614e68b1ea7baa093a6d8255875430788cb5e580faa3398268028c31765e";
     const string ExeOriginal = "ceb598b4e5e03dabbd2da6ea322a9aa6ffc66fcc377aeea4391f008403b7faa4";
     const string ExePatched = "5452d0c4d8cd05296f16667c5bd56caed58fca2abefcc985ff75d8a7244f37c8";
+    const string NativeProductName = "Isaac Multiplayer Compatibility Native Core";
+    const string NativeOriginalFilename = "zhlIMC.dll";
+    const string NativeAbi = "3";
+    static readonly HashSet<string> LegacyUnsignedNativeCoreHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+        "74c61ff953347d7d90c7fa4abfc31ea99aaa0f54bb2a3dc9dd2e7ada8b5e3c82",
+        "e46ffdefeb8c01ff997c88fd47c7a2a5548de8838660a69ec003b27be4ddcdbb"
+    };
 
+    [DllImport("version.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern uint GetFileVersionInfoSizeW(string fileName, out uint handle);
+    [DllImport("version.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool GetFileVersionInfoW(string fileName, uint handle, uint length, IntPtr data);
+    [DllImport("version.dll", CharSet = CharSet.Unicode)]
+    static extern bool VerQueryValueW(IntPtr block, string subBlock, out IntPtr value, out uint length);
     sealed class FixedPatch
     {
         public int Offset; public byte[] Expected; public byte[] Replacement; public string Label;
@@ -29,6 +43,19 @@ internal static class Program
         { Expected = Hex(expected); Replacement = Hex(replacement); Label = label; }
     }
 
+
+    sealed class NativeDescription
+    {
+        public string Path;
+        public string Hash;
+        public long Size;
+        public DateTime ModifiedUtc;
+        public string BuildId;
+        public string Abi;
+        public string Error;
+        public bool Identified;
+        public bool Compatible;
+    }
     static readonly FixedPatch[] DllPatches = {
         new FixedPatch(0x1DB1B0, "e80b000000e926f7ffff", "c3909090909090909090", "online menu selection lock"),
         new FixedPatch(0x2D2F0, "6a00", "c390", "online warning render hook"),
@@ -66,20 +93,26 @@ internal static class Program
             string profile = AppDomain.CurrentDomain.BaseDirectory;
             string dll = Path.Combine(root, "Repentogon", "zhlREPENTOGON.dll");
             string exe = Path.Combine(root, "Repentogon", "isaac-ng.exe");
+            string nativeCore = Path.Combine(root, "Repentogon", "zhlIMC.dll");
+            string nativePayload = Path.Combine(profile, "zhlIMC.dll");
 
             if (action == "status") {
                 PrintStatus("dll", dll, DllOriginal, DllPatched);
                 PrintStatus("exe", exe, ExeOriginal, ExePatched);
+                PrintNativeStatus(nativeCore);
             } else if (action == "restore") {
                 Restore("REPENTOGON DLL", dll, Path.Combine(profile, "backup", "zhlREPENTOGON.original.dll"), DllOriginal, DllPatched);
                 Restore("REPENTOGON J273 executable", exe, Path.Combine(profile, "backup", "isaac-ng.J273.original.exe"), ExeOriginal, ExePatched);
+                RestoreNativeCore(nativeCore);
             } else {
                 ApplyFixed("REPENTOGON DLL", dll, Path.Combine(profile, "backup", "zhlREPENTOGON.original.dll"),
                     Path.Combine(profile, "patched", "zhlREPENTOGON.multiplayer.dll"), DllOriginal, DllPatched, DllPatches);
                 ApplyPatterns("REPENTOGON J273 executable", exe, Path.Combine(profile, "backup", "isaac-ng.J273.original.exe"),
                     Path.Combine(profile, "patched", "isaac-ng.J273.multiplayer.exe"), ExeOriginal, ExePatched, ExePatches);
+                InstallNativeCore(nativePayload, nativeCore);
                 PrintStatus("dll", dll, DllOriginal, DllPatched);
                 PrintStatus("exe", exe, ExeOriginal, ExePatched);
+                PrintNativeStatus(nativeCore);
             }
             return 0;
         } catch (Exception ex) {
@@ -199,6 +232,130 @@ internal static class Program
         Console.WriteLine(label + ": original restored");
     }
 
+    static void InstallNativeCore(string source, string target)
+    {
+        // Inspect the installed DLL before consulting the replacement payload.
+        NativeDescription installed = File.Exists(target) ? DescribeNativeCore(target) : null;
+        NativeDescription payload = DescribeNativeCore(source);
+        if (!payload.Compatible)
+            throw new InvalidOperationException("zhlIMC payload is missing or invalid: " + FormatNativeDescription(payload));
+
+        if (installed != null) {
+            if (installed.Hash == payload.Hash && installed.BuildId == payload.BuildId) {
+                Console.WriteLine("native=installed:" + payload.BuildId);
+                return;
+            }
+            if (!installed.Identified && !LegacyUnsignedNativeCoreHashes.Contains(installed.Hash))
+                throw new InvalidOperationException("zhlIMC.dll is not an identified IMC build; refusing to overwrite it: " + FormatNativeDescription(installed));
+        }
+
+        File.Copy(source, target, true);
+        NativeDescription copied = DescribeNativeCore(target);
+        if (!copied.Compatible || copied.Hash != payload.Hash || copied.BuildId != payload.BuildId)
+            throw new IOException("zhlIMC.dll failed verification after copy: " + FormatNativeDescription(copied));
+        Console.WriteLine(installed == null ? "native=installed:" + copied.BuildId : "native=updated:" + copied.BuildId);
+    }
+
+    static void RestoreNativeCore(string target)
+    {
+        if (!File.Exists(target)) {
+            Console.WriteLine("native=missing");
+            return;
+        }
+        NativeDescription installed = DescribeNativeCore(target);
+        if (!installed.Identified && !LegacyUnsignedNativeCoreHashes.Contains(installed.Hash))
+            throw new InvalidOperationException("zhlIMC.dll is not an identified IMC build; refusing to delete it: " + FormatNativeDescription(installed));
+        File.Delete(target);
+        Console.WriteLine("native=removed:" + (installed.BuildId ?? "legacy-unsigned"));
+    }
+
+    static void PrintNativeStatus(string path)
+    {
+        if (!File.Exists(path)) {
+            Console.WriteLine("native=missing");
+            return;
+        }
+        NativeDescription installed = DescribeNativeCore(path);
+        if (installed.Compatible)
+            Console.WriteLine("native=installed:" + installed.BuildId);
+        else if (installed.Identified)
+            Console.WriteLine("native=incompatible:" + installed.BuildId);
+        else if (LegacyUnsignedNativeCoreHashes.Contains(installed.Hash))
+            Console.WriteLine("native=outdated:legacy-unsigned");
+        else
+            Console.WriteLine("native=unknown:" + FormatNativeDescription(installed));
+    }
+
+    static NativeDescription DescribeNativeCore(string path)
+    {
+        var result = new NativeDescription { Path = path };
+        if (!File.Exists(path)) {
+            result.Error = "file-not-found";
+            return result;
+        }
+
+        var file = new FileInfo(path);
+        result.Size = file.Length;
+        result.ModifiedUtc = file.LastWriteTimeUtc;
+        result.Hash = Hash(File.ReadAllBytes(path));
+
+        uint ignored;
+        uint size = GetFileVersionInfoSizeW(path, out ignored);
+        if (size == 0) {
+            result.Error = "version-resource-unavailable:" + Marshal.GetLastWin32Error();
+            return result;
+        }
+
+        IntPtr data = Marshal.AllocHGlobal((int)size);
+        try {
+            if (!GetFileVersionInfoW(path, 0, size, data)) {
+                result.Error = "version-resource-read-failed:" + Marshal.GetLastWin32Error();
+                return result;
+            }
+
+            IntPtr translations;
+            uint translationLength;
+            if (!VerQueryValueW(data, @"\VarFileInfo\Translation", out translations, out translationLength) || translationLength < 4) {
+                result.Error = "version-translation-missing";
+                return result;
+            }
+
+            ushort language = unchecked((ushort)Marshal.ReadInt16(translations, 0));
+            ushort codePage = unchecked((ushort)Marshal.ReadInt16(translations, 2));
+            string product = QueryVersionString(data, language, codePage, "ProductName");
+            string original = QueryVersionString(data, language, codePage, "OriginalFilename");
+            result.BuildId = QueryVersionString(data, language, codePage, "IMC_BuildId");
+            result.Abi = QueryVersionString(data, language, codePage, "IMC_ABI");
+            result.Identified = String.Equals(product, NativeProductName, StringComparison.Ordinal) &&
+                String.Equals(original, NativeOriginalFilename, StringComparison.OrdinalIgnoreCase) &&
+                !String.IsNullOrWhiteSpace(result.BuildId);
+            result.Compatible = result.Identified && String.Equals(result.Abi, NativeAbi, StringComparison.Ordinal);
+            if (!result.Identified) result.Error = "native-identity-mismatch";
+            else if (!result.Compatible) result.Error = "native-abi-mismatch";
+            return result;
+        } finally {
+            Marshal.FreeHGlobal(data);
+        }
+    }
+
+    static string QueryVersionString(IntPtr data, ushort language, ushort codePage, string key)
+    {
+        string path = String.Format(@"\StringFileInfo\{0:X4}{1:X4}\{2}", language, codePage, key);
+        IntPtr value;
+        uint length;
+        if (!VerQueryValueW(data, path, out value, out length) || value == IntPtr.Zero || length == 0)
+            return null;
+        // VerQueryValueW returns UTF-16. PtrToStringUni performs the decode explicitly.
+        return Marshal.PtrToStringUni(value, (int)length).TrimEnd('\0');
+    }
+
+    static string FormatNativeDescription(NativeDescription value)
+    {
+        if (value == null) return "missing";
+        return String.Format("path={0}, sha256={1}, size={2}, mtimeUtc={3:o}, buildId={4}, abi={5}, error={6}",
+            value.Path, value.Hash ?? "unavailable", value.Size, value.ModifiedUtc,
+            value.BuildId ?? "unavailable", value.Abi ?? "unavailable", value.Error ?? "none");
+    }
     static void PrintStatus(string label, string path, string originalHash, string patchedHash)
     {
         string hash = Hash(File.ReadAllBytes(path));

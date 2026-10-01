@@ -1,6 +1,6 @@
 local Commands = {}
 
-function Commands.new(context, online, rngService, tracer, overlay, performance)
+function Commands.new(context, online, rngService, tracer, overlay, performance, native, soloAudit)
     local self = {}
 
     local function words(text)
@@ -15,10 +15,32 @@ function Commands.new(context, online, rngService, tracer, overlay, performance)
         local action = string.lower(args[1] or "help")
         if action == "status" then
             local connected, locals, remotes = online.connection()
-            context.console(string.format("status=%s frame=%d local=%s remote=%s trace=%s overlay=%s digest=%s",
-                connected and "online" or "waiting", context.game:GetFrameCount(),
+            context.console(string.format("status=%s backend=%s commands=%s frame=%d local=%s remote=%s trace=%s overlay=%s audit=%s digest=%s",
+                connected and "online" or "waiting", native.describe(),
+                tostring(native.commandTransportAvailable()), context.game:GetFrameCount(),
                 table.concat(locals, ","), table.concat(remotes, ","),
-                tostring(tracer.isEnabled()), tostring(overlay.isEnabled()), tracer.lastDigest()))
+                tostring(tracer.isEnabled()), tostring(overlay.isEnabled()),
+                tostring(soloAudit.isEnabled()), tracer.lastDigest()))
+        elseif action == "audit" then
+            local mode = string.lower(args[2] or "status")
+            if mode == "on" or mode == "off" then
+                soloAudit.setEnabled(mode == "on")
+                local connected = online.isConnected()
+                native.setMode(connected and "online" or soloAudit.isEnabled() and "audit" or "off")
+                context.console("audit=" .. tostring(soloAudit.isEnabled()) .. " all_unlocked=" .. tostring(soloAudit.isActive()))
+            elseif mode == "dump" then
+                soloAudit.checkpoint("manual_dump")
+                context.console("audit callbacks dumped=" .. tostring(soloAudit.dump()))
+            elseif mode == "reset" then
+                soloAudit.reset()
+                context.console("audit data reset")
+            else
+                local runs, observed, rngUsers, calls, rngCalls = soloAudit.summary()
+                context.console(string.format(
+                    "audit=%s active=%s runs=%d observed=%d rng_users=%d callback_calls=%d rng_calls=%d",
+                    tostring(soloAudit.isEnabled()), tostring(soloAudit.isActive()), runs,
+                    observed, rngUsers, calls, rngCalls))
+            end
         elseif action == "snapshot" then
             context.console("snapshot written digest=" .. tracer.detailed("manual"))
         elseif action == "dump" then
@@ -50,7 +72,7 @@ function Commands.new(context, online, rngService, tracer, overlay, performance)
                     index, record.seed, record.shift, record.references, record.identity))
             end
         else
-            context.console("imc status | snapshot | dump | rng | perf [now/on/off/detail on|off] | trace on/off | overlay on/off")
+            context.console("imc status | audit [status/on/off/dump/reset] | snapshot | dump | rng | perf [now/on/off/detail on|off] | trace on/off | overlay on/off")
         end
     end
 

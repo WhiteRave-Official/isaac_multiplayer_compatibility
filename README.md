@@ -18,6 +18,7 @@ The EXE automatically:
 - creates or updates the IsaacMultiplayerCompatibility launcher profile;
 - validates the supported binaries by SHA-256 before writing;
 - stores verified original backups in the generated profile;
+- installs the self-describing native core and verifies its payload by SHA-256;
 - applies the Online patch and writes imc_setup.log.
 
 Run the EXE again after every IMC or REPENTOGON update. Steam updates files but
@@ -45,7 +46,7 @@ improve reputation-based antivirus handling.
 
 Current IMC Online Patch.exe SHA-256:
 
-    2508C2D650F5859DBDDF9B70F507D803C56CA6BC714EED5CB3754D9251CCF564
+    E047FA7EB716B6685C48AD5E6F49F57CD43780F258949D83C744A7EC1D7A3642
 
 Advanced command-line actions:
 
@@ -54,9 +55,40 @@ Advanced command-line actions:
 
 Unknown REPENTOGON builds are rejected and never overwritten.
 
+## Synchronized Online console commands
+
+Gameplay console commands are transported through Isaac's Online channel and
+executed by every peer on the same future game frame. The command targets the
+same player InitSeed on every client. IMC service packets are hidden from chat
+and deduplicated if Steam echoes a sender's own packet.
+
+Local diagnostics such as `imc`, `help`, and `clear` are not broadcast.
+Unsafe process/runtime commands (`lua`, `luareset`, `fullrestart`, `restart`,
+and `quit`) are blocked Online rather than executed inconsistently.
+
+Use `imc status`; `commands=true` confirms that the native transport signatures
+were installed for the current Isaac build.
 ## Fiend Folio RNG synchronization
 
 During Online sessions, IMC assigns deterministic callback-scoped RNG streams to Fiend Folio handlers. Enemy AI, familiars, collectibles, trinkets, cards, pills, and status effects are isolated without modifying Fiend Folio files. Use `imc rng` to inspect registered callback groups. Audit reports are stored in `docs/FIEND_FOLIO_ENEMY_RNG_AUDIT.md` and `docs/FIEND_FOLIO_ITEM_RNG_AUDIT.md`.
+
+## Native callback core
+
+IMC 0.5 moves callback context, entity identity extraction, and hot-path profiling into a Win32 REPENTOGON extension. Compatibility policy remains in Lua. The native core uses a non-mutating audit mode offline and deterministic routing Online, and exposes its version, unique build ID, and ABI through both Lua and PE metadata. See `docs/NATIVE_ARCHITECTURE.md`.
+
+## Solo RNG audit
+
+The temporary offline audit is enabled by default in development builds. It records Fiend Folio callback/RNG coverage without replacing solo RNG and temporarily reports Fiend Folio content as unlocked without modifying Fiend Folio save data.
+
+Commands:
+
+    imc audit status
+    imc audit dump
+    imc audit reset
+    imc audit on
+    imc audit off
+
+Audit data is checkpointed through IMC SaveData on every room transition.
 
 ## Changelog
 

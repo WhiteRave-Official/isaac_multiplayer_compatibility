@@ -1,12 +1,16 @@
 local EffectiveAchievementProfile = {}
 
-function EffectiveAchievementProfile.new(context, online)
+function EffectiveAchievementProfile.new(context, online, soloAudit)
     local self = {}
     local installed = false
     local active = false
     local originals = setmetatable({}, { __mode = "k" })
     local achievementByRepentogonID = {}
     local originalAvailability = {}
+
+    local function soloAllUnlocked()
+        return soloAudit and soloAudit.isActive() and not online.isConnected()
+    end
 
     local function effectiveAchievements()
         if not FiendFolio or type(FiendFolio.savedata) ~= "table" then return nil end
@@ -35,6 +39,7 @@ function EffectiveAchievementProfile.new(context, online)
         local original = achievement.IsUnlocked
         originals[achievement] = original
         achievement.IsUnlocked = function(current, ignoreModifiers)
+            if soloAllUnlocked() then return not current.Unobtainable end
             if not active or not online.isConnected() then
                 return original(current, ignoreModifiers)
             end
@@ -87,6 +92,7 @@ function EffectiveAchievementProfile.new(context, online)
         originalAvailability.cardUnlocked = FiendFolio.IsCardUnlocked
 
         FiendFolio.IsCollectibleLocked = function(id)
+            if soloAllUnlocked() then return false end
             if active and online.isConnected() then
                 local locked = effectiveLocked(
                     Isaac.GetItemConfig():GetCollectible(id),
@@ -101,6 +107,7 @@ function EffectiveAchievementProfile.new(context, online)
         FiendFolio.IsItemUnlocked = FiendFolio.IsCollectibleUnlocked
 
         FiendFolio.IsTrinketLocked = function(id)
+            if soloAllUnlocked() then return false end
             if active and online.isConnected() then
                 local locked = effectiveLocked(
                     Isaac.GetItemConfig():GetTrinket(id),
@@ -114,6 +121,7 @@ function EffectiveAchievementProfile.new(context, online)
         end
 
         FiendFolio.IsCardLocked = function(id)
+            if soloAllUnlocked() then return false end
             if active and online.isConnected() then
                 local locked = effectiveLocked(
                     Isaac.GetItemConfig():GetCard(id),

@@ -1,0 +1,35 @@
+#include <winver.h>
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 0,4,0,0
+ PRODUCTVERSION 0,4,0,0
+ FILEFLAGSMASK 0x3fL
+#ifdef _DEBUG
+ FILEFLAGS VS_FF_DEBUG
+#else
+ FILEFLAGS 0x0L
+#endif
+ FILEOS VOS__WINDOWS32
+ FILETYPE VFT_DLL
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "WhiteRave Official\0"
+            VALUE "FileDescription", "Isaac Multiplayer Compatibility native core\0"
+            VALUE "FileVersion", "@IMC_NATIVE_VERSION@.0\0"
+            VALUE "InternalName", "zhlIMC\0"
+            VALUE "OriginalFilename", "zhlIMC.dll\0"
+            VALUE "ProductName", "Isaac Multiplayer Compatibility Native Core\0"
+            VALUE "ProductVersion", "@IMC_NATIVE_VERSION@.0\0"
+            VALUE "IMC_BuildId", "@IMC_NATIVE_BUILD_ID@\0"
+            VALUE "IMC_ABI", "3\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

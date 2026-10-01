@@ -1,6 +1,8 @@
 # Fiend Folio Online achievement profile
 
-IMC does not use an all-unlocked or all-locked fallback.
+Online synchronization does not use an all-unlocked or all-locked fallback.
+
+Development-only solo RNG audit temporarily reports Fiend Folio unlocks as available so test runs can exercise the complete content pool. It does not mutate Fiend Folio save data and never applies Online.
 
 Fiend Folio has two achievement stores:
 

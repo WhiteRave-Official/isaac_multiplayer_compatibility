@@ -1,6 +1,6 @@
 local Performance = {}
 
-function Performance.new(context, online)
+function Performance.new(context, online, native)
     local self = {}
     local profileClock = os and os.clock
     local REPORT_TICKS = 300
@@ -46,6 +46,7 @@ function Performance.new(context, online)
         slowRenders = 0
         memoryStarted = collectgarbage("count")
         metrics = {}
+        if native then native.resetProfiler() end
     end
 
     local function entitySummary()
@@ -123,6 +124,30 @@ function Performance.new(context, online)
                 "PERF_HOT rank=%d name=%s calls=%d samples=%d avg_ms=%.3f max_ms=%.3f estimated_ms_s=%.2f",
                 index, value.name, value.calls, value.samples,
                 value.average, value.maximum, value.estimated))
+        end
+        if native and native.isAvailable() then
+            local nativeHot = {}
+            for identity, value in pairs(native.profilerSnapshot()) do
+                nativeHot[#nativeHot + 1] = {
+                    identity = identity,
+                    calls = value.calls or 0,
+                    rngCallbacks = value.rng_callbacks or 0,
+                    milliseconds = value.milliseconds or 0
+                }
+            end
+            table.sort(nativeHot, function(a, b)
+                if a.milliseconds ~= b.milliseconds then
+                    return a.milliseconds > b.milliseconds
+                end
+                return a.identity < b.identity
+            end)
+            for index = 1, math.min(12, #nativeHot) do
+                local value = nativeHot[index]
+                context.log(string.format(
+                    "PERF_NATIVE rank=%d callback=%s calls=%d rng_callbacks=%d total_ms=%.3f ms_s=%.2f",
+                    index, value.identity, value.calls, value.rngCallbacks,
+                    value.milliseconds, value.milliseconds / elapsedSeconds))
+            end
         end
         resetPeriod(now)
     end

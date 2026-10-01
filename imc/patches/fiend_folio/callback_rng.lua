@@ -1,10 +1,13 @@
-local CallbackRNG = {}
+﻿local CallbackRNG = {}
+local allowlist = include("imc.patches.fiend_folio.rng_allowlist")
 
-function CallbackRNG.new(context, online, rngService, performance)
+function CallbackRNG.new(context, online, rngService, performance, native)
     local self = {}
     local streams = {}
     local entityIdentities = setmetatable({}, { __mode = "k" })
     local wrappedCallbacks = setmetatable({}, { __mode = "k" })
+    local trackedCallbacks = setmetatable({}, { __mode = "k" })
+    local metadataByWrapper = setmetatable({}, { __mode = "k" })
     local wrappersByOriginal = setmetatable({}, { __mode = "k" })
     local originalByWrapper = setmetatable({}, { __mode = "k" })
     local rawAddPriorityCallback = Isaac.AddPriorityCallback
@@ -15,6 +18,7 @@ function CallbackRNG.new(context, online, rngService, performance)
     local installing = false
     local callbackNames = {}
     local bypassCallbacks = {}
+    local onlineMode = false
 
     local function isLocalOnlyCallback(name)
         return name == "MC_INPUT_ACTION"
@@ -114,6 +118,20 @@ function CallbackRNG.new(context, online, rngService, performance)
         end
     end
 
+    if native and native.isAvailable() then
+        rngService.setContextResolver(function(kind)
+            local callbackHash, entityHash = native.markRng(kind)
+            if callbackHash == nil or not online.isConnected() then return nil, nil end
+            local key = tostring(callbackHash) .. ":" .. tostring(entityHash or 0)
+            local stream = streams[key]
+            if not stream then
+                stream = rngService.create("fiendfolio-native:" .. key, 35)
+                streams[key] = stream
+            end
+            return stream, key
+        end)
+    end
+
     local function rememberWrapper(original, wrapper)
         local wrappers = wrappersByOriginal[original]
         if not wrappers then
@@ -124,15 +142,63 @@ function CallbackRNG.new(context, online, rngService, performance)
         originalByWrapper[wrapper] = original
     end
 
+    local function callbackSource(original)
+        if not debug or type(debug.getinfo) ~= "function" then return "unknown" end
+        local info = debug.getinfo(original, "S")
+        if not info then return "unknown" end
+        return string.format("%s:%d-%d", tostring(info.short_src or info.source or "unknown"),
+            tonumber(info.linedefined) or 0, tonumber(info.lastlinedefined) or 0)
+    end
+    local function isProtectedCategory(callbackID)
+        local name = tostring(callbackNames[callbackID] or callbackID)
+        return name:find("USE_ITEM", 1, true) ~= nil
+            or name:find("TRINKET", 1, true) ~= nil
+    end
+
     local function createWrapper(callbackID, callback, original)
         local handlerOrdinal = (nextHandlerOrdinal[callbackID] or 0) + 1
         nextHandlerOrdinal[callbackID] = handlerOrdinal
-        local wrapper = wrap(original,
-            callbackIdentity(callbackID, handlerOrdinal, callback),
-            "ff_callback." .. (callbackNames[callbackID] or tostring(callbackID)),
-            isVoidCallback(callbackID))
+        local identity = callbackIdentity(callbackID, handlerOrdinal, callback)
+        local metricName = "ff_callback."
+            .. (callbackNames[callbackID] or tostring(callbackID))
+        local wrapper
+        if native and native.isAvailable() then
+            wrapper = native.wrapCallback(original, identity, isVoidCallback(callbackID),
+                callbackSource(original))
+        else
+            wrapper = wrap(original, identity, metricName, isVoidCallback(callbackID))
+        end
+        local protectedCategory = isProtectedCategory(callbackID)
+        local onlineWrapper = protectedCategory
+            and wrap(original, identity, metricName, isVoidCallback(callbackID))
+            or wrapper
         rememberWrapper(original, wrapper)
-        return wrapper
+        if onlineWrapper ~= wrapper then rememberWrapper(original, onlineWrapper) end
+        local metadata = {
+            original = original,
+            wrapper = wrapper,
+            onlineWrapper = onlineWrapper,
+            identity = identity,
+            allowlisted = allowlist.contains(identity),
+            protectedCategory = protectedCategory
+        }
+        metadataByWrapper[wrapper] = metadata
+        metadataByWrapper[onlineWrapper] = metadata
+        return wrapper, metadata
+    end
+
+    local function applyMode(callback, metadata)
+        local desired = metadata.wrapper
+        if onlineMode then
+            if metadata.protectedCategory then
+                desired = metadata.onlineWrapper
+            elseif not metadata.allowlisted then
+                desired = metadata.original
+            end
+        end
+        if callback.Function == desired then return false end
+        callback.Function = desired
+        return true
     end
 
     function self.install()
@@ -180,14 +246,26 @@ function CallbackRNG.new(context, online, rngService, performance)
                         skippedCallbackIDs[callbackID] = true
                     else
                         local fn = callback.Function
-                        if type(fn) == "function" and originalByWrapper[fn] then
+                        local metadata = trackedCallbacks[callback]
+                        if not metadata and type(fn) == "function" then
+                            metadata = metadataByWrapper[fn]
+                        end
+                        if metadata then
                             wrappedCallbacks[callback] = true
+                            trackedCallbacks[callback] = metadata
                         elseif not wrappedCallbacks[callback] and type(fn) == "function" then
-                            callback.Function = createWrapper(callbackID, callback, fn)
+                            local wrapper
+                            wrapper, metadata = createWrapper(callbackID, callback, fn)
+                            callback.Function = wrapper
                             wrappedCallbacks[callback] = true
+                            trackedCallbacks[callback] = metadata
                             newlyWrapped = newlyWrapped + 1
                         end
-                        if wrappedCallbacks[callback] then
+                        if metadata then
+                            applyMode(callback, metadata)
+                        end
+                        if metadata and (not onlineMode or metadata.allowlisted
+                            or metadata.protectedCategory) then
                             total = total + 1
                             byCallback[callbackID] = (byCallback[callbackID] or 0) + 1
                         end
@@ -229,8 +307,21 @@ function CallbackRNG.new(context, online, rngService, performance)
             end
 
             local callback = { AddOrder = priority, Param = param }
-            local wrapper = createWrapper(callbackID, callback, fn)
-            return rawAddPriorityCallback(mod, callbackID, priority, wrapper, param)
+            local wrapper, metadata = createWrapper(callbackID, callback, fn)
+            local result = rawAddPriorityCallback(mod, callbackID, priority, wrapper, param)
+            local callbacks = context.safe({}, function()
+                return Isaac.GetCallbacks(callbackID, false)
+            end)
+            for index = #callbacks, 1, -1 do
+                local registered = callbacks[index]
+                if registered.Mod == FiendFolio and registered.Function == wrapper then
+                    wrappedCallbacks[registered] = true
+                    trackedCallbacks[registered] = metadata
+                    applyMode(registered, metadata)
+                    break
+                end
+            end
+            return result
         end
 
         Isaac.RemoveCallback = function(mod, callbackID, fn)
@@ -255,6 +346,24 @@ function CallbackRNG.new(context, online, rngService, performance)
         return self.install()
     end
 
+    function self.setOnlineMode(active)
+        onlineMode = active == true
+        local changed, activeWrappers, protectedWrappers = 0, 0, 0
+        for callback, metadata in pairs(trackedCallbacks) do
+            if applyMode(callback, metadata) then changed = changed + 1 end
+            if not onlineMode or metadata.allowlisted or metadata.protectedCategory then
+                activeWrappers = activeWrappers + 1
+            end
+            if metadata.protectedCategory then
+                protectedWrappers = protectedWrappers + 1
+            end
+        end
+        context.log(string.format(
+            "FF_CALLBACK_RNG_MODE online=%s active_wrappers=%d allowlisted=%d protected=%d changed=%d",
+            tostring(onlineMode), activeWrappers, allowlist.size, protectedWrappers, changed))
+        return activeWrappers
+    end
+
     function self.reset()
         streams = {}
         entityIdentities = setmetatable({}, { __mode = "k" })
@@ -264,5 +373,3 @@ function CallbackRNG.new(context, online, rngService, performance)
 end
 
 return CallbackRNG
-
-
