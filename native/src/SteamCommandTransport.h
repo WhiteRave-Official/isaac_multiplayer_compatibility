@@ -1,11 +1,12 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
-namespace imc::eos {
-using Peer = void*;
-using PacketHandler = void(*)(const std::string& packet, Peer source);
+namespace imc::p2p {
+using Peer = uint64_t;
+using PacketHandler = void (*)(const std::string&, Peer);
 
 bool Install(PacketHandler handler);
 void SetOnline(bool online);

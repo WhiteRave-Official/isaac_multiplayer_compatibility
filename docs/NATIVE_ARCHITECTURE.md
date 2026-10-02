@@ -22,7 +22,7 @@ The core exports `ModInit` for REPENTOGON and `IMC_GetBuildId` for runtime diagn
 - `ExecuteDueCommands()`
 
 Online console command delivery is isolated from callback/RNG infrastructure.
-See `docs/COMMAND_SYNC_ARCHITECTURE.md` for the EOS P2P transport contract.
+See `docs/COMMAND_SYNC_ARCHITECTURE.md` for the native P2P transport contract.
 
 `AUDIT` observes solo callbacks and RNG API usage without changing RNG results or calculating entity hashes. `ONLINE` enables deterministic streams and timing; `OFF` is a direct pass-through.
 

@@ -38,7 +38,7 @@ configure_file(src/Version.rc.in Version.rc @ONLY)
 add_library(zhlIMC SHARED
   src/NativeCore.cpp
   src/CommandSync.cpp
-  src/EosCommandTransport.cpp
+  src/SteamCommandTransport.cpp
   "${CMAKE_CURRENT_BINARY_DIR}/Version.rc")
 target_include_directories(zhlIMC PRIVATE
   "${REPENTOGON_SOURCE}/include"

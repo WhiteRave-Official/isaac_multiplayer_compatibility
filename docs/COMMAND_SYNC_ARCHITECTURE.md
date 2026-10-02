@@ -2,11 +2,21 @@
 
 IMC console commands never use Isaac's chat UI or chat settings.
 
+## Runtime backend
+
+The REPENTOGON J273 profile does not expose EOS. Its installer removes
+`EOSSDK-Win32-Shipping.dll`, and the patched executable uses
+`SteamNetworking006`. Command synchronization must therefore use the active
+Steam P2P session. Do not reintroduce an EOS transport unless the
+REPENTOGON runtime itself moves to an executable that loads and authenticates
+EOS.
+
 ## Responsibilities
 
 - `CommandSync.cpp` owns command policy, transactions, scheduling, and execution.
-- `EosCommandTransport.cpp` is the only code that knows about EOS. It observes
-  Isaac's active P2P session and reserves channel 254 for IMC control packets.
+- `SteamCommandTransport.cpp` is the only code that knows about Steam P2P. It
+  reads the active Steam lobby roster and uses `SteamNetworking006` on
+  a dedicated channel for IMC control packets. It does not detour game traffic.
 - Lua command handlers implement gameplay behavior and do not perform networking.
 
 ## Protocol
@@ -22,4 +32,4 @@ IMC console commands never use Isaac's chat UI or chat settings.
 - Local execution never happens before every peer prepared the command.
 - IMC control packets never reach Isaac's packet decoder.
 - User chat settings are never read or modified.
-- Gameplay modules never depend on EOS structures or addresses.
+- Gameplay modules never depend on Steam networking structures or addresses.

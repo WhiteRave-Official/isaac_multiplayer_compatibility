@@ -1,5 +1,5 @@
 #include "CommandSync.h"
-#include "EosCommandTransport.h"
+#include "SteamCommandTransport.h"
 #include "HookSystem.h"
 #include "IsaacRepentance.h"
 #include "Log.h"
@@ -29,8 +29,8 @@ struct SyncedCommand {
 struct OutgoingTransaction {
     SyncedCommand command;
     int expiresAt = 0;
-    std::unordered_set<imc::eos::Peer> expected;
-    std::unordered_set<imc::eos::Peer> acknowledged;
+    std::unordered_set<imc::p2p::Peer> expected;
+    std::unordered_set<imc::p2p::Peer> acknowledged;
 };
 
 struct PreparedTransaction {
@@ -143,10 +143,10 @@ void cancelCommand(const std::string& id) {
 
 void sendCancel(const OutgoingTransaction& transaction) {
     const std::string packet = std::string(WIRE_PREFIX) + "X|" + transaction.command.packetId;
-    for (imc::eos::Peer peer : transaction.expected) imc::eos::Send(peer, packet);
+    for (imc::p2p::Peer peer : transaction.expected) imc::p2p::Send(peer, packet);
 }
 
-void onTransportPacket(const std::string& packet, imc::eos::Peer source) {
+void onTransportPacket(const std::string& packet, imc::p2p::Peer source) {
     const std::vector<std::string> fields = split(packet);
     if (fields.size() < 3 || fields[0] != "IMCP2P1") return;
     const std::string& type = fields[1];
@@ -161,9 +161,9 @@ void onTransportPacket(const std::string& packet, imc::eos::Peer source) {
             const int expires = g_Game ? g_Game->_frameCount + TRANSACTION_TIMEOUT_FRAMES : 0;
             preparedCommands[id] = PreparedTransaction{SyncedCommand{0, seed, id, command}, expires};
         }
-        imc::eos::Send(source, std::string(WIRE_PREFIX) + "A|" + id);
-        ZHL::Log("[IMC] COMMAND_PREPARED source=%p id=%s command=%s\n",
-            source, id.c_str(), command.c_str());
+        imc::p2p::Send(source, std::string(WIRE_PREFIX) + "A|" + id);
+        ZHL::Log("[IMC] COMMAND_PREPARED source=%llu id=%s command=%s\n",
+            static_cast<unsigned long long>(source), id.c_str(), command.c_str());
         return;
     }
 
@@ -178,8 +178,8 @@ void onTransportPacket(const std::string& packet, imc::eos::Peer source) {
         const std::string commit = std::string(WIRE_PREFIX) + "C|" + id + "|" +
             std::to_string(targetFrame);
         bool sent = true;
-        for (imc::eos::Peer peer : transaction->second.expected) {
-            sent = imc::eos::Send(peer, commit) && sent;
+        for (imc::p2p::Peer peer : transaction->second.expected) {
+            sent = imc::p2p::Send(peer, commit) && sent;
         }
         if (!sent) {
             sendCancel(transaction->second);
@@ -222,8 +222,8 @@ Entity_Player* findPlayer(uint32_t initSeed) {
 }
 
 bool prepareCommand(const std::string& command, Entity_Player* player) {
-    if (!g_Game || !imc::eos::IsReady()) return false;
-    const std::vector<imc::eos::Peer> peers = imc::eos::GetPeers();
+    if (!g_Game || !imc::p2p::IsReady()) return false;
+    const std::vector<imc::p2p::Peer> peers = imc::p2p::GetPeers();
     if (peers.empty()) return false;
     const uint32_t playerSeed = player ? player->_initSeed : 0;
     const std::string id = std::to_string(playerSeed) + "-" + std::to_string(++commandSequence);
@@ -233,8 +233,8 @@ bool prepareCommand(const std::string& command, Entity_Player* player) {
     transaction.expected.insert(peers.begin(), peers.end());
     const std::string prepare = std::string(WIRE_PREFIX) + "P|" + id + "|" +
         std::to_string(playerSeed) + "|" + hexEncode(command);
-    for (imc::eos::Peer peer : peers) {
-        if (!imc::eos::Send(peer, prepare)) {
+    for (imc::p2p::Peer peer : peers) {
+        if (!imc::p2p::Send(peer, prepare)) {
             sendCancel(transaction);
             ZHL::Log("[IMC] COMMAND_CANCELLED id=%s reason=prepare_send\n", id.c_str());
             return false;
@@ -278,7 +278,7 @@ int executeDueCommands(lua_State* state) {
         lua_pushinteger(state, 0);
         return 1;
     }
-    imc::eos::Poll();
+    imc::p2p::Poll();
     const int frame = g_Game->_frameCount;
     expireTransactions(frame);
     int executed = 0;
@@ -336,14 +336,14 @@ HOOK_METHOD_PRIORITY(Console, RunCommand, 10000,
 
 namespace imc::commands {
 bool Install() {
-    transportInstalled = imc::eos::Install(onTransportPacket);
+    transportInstalled = imc::p2p::Install(onTransportPacket);
     return transportInstalled;
 }
 
 void SetOnline(bool online) {
     if (onlineMode == online) return;
     onlineMode = online;
-    imc::eos::SetOnline(online);
+    imc::p2p::SetOnline(online);
     if (!online) {
         commandQueue.clear();
         preparedCommands.clear();
