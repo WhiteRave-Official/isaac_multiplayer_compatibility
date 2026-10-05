@@ -6,29 +6,33 @@
 #include <cstdio>
 #include <cstdint>
 #include <cstring>
+#include <cwchar>
 #include <string>
 
 namespace imc::lobby {
 namespace {
-// All RVAs below belong only to isaac-ng.exe SHA-256
-// c4118519ba5c051826fe16507715de602b51be4f2cd71534ea13037a0f9bae30.
-constexpr DWORD kImageTimestamp = 0x69e6e3a7;
-constexpr DWORD kImageSize = 0x92c000;
-constexpr uintptr_t kNavigationRva = 0x4ed150;
-constexpr uintptr_t kAvailabilityRva = 0x549b70;
-constexpr uintptr_t kFindRecordRva = 0x4eeed0;
-constexpr uintptr_t kSelectedTypeRva = 0x4e7560;
-constexpr uintptr_t kRefreshRva = 0x4ed350;
-constexpr uintptr_t kBroadcastRva = 0x4ee3b0;
+// All RVAs below belong only to the active REPENTOGON isaac-ng.exe SHA-256
+// 5452d0c4d8cd05296f16667c5bd56caed58fca2abefcc985ff75d8a7244f37c8.
+constexpr DWORD kImageTimestamp = 0x68154d8d;
+constexpr DWORD kImageSize = 0x88d000;
+constexpr uintptr_t kNavigationRva = 0x4ca960;
+constexpr uintptr_t kAvailabilityRva = 0x523710;
+constexpr uintptr_t kFindRecordRva = 0x4cc080;
+constexpr uintptr_t kSelectedTypeRva = 0x61fca0;
+constexpr uintptr_t kSelectedTypeOwnerRva = 0x7e7458;
+constexpr uintptr_t kRefreshRva = 0x4cab70;
+constexpr uintptr_t kBroadcastRva = 0x4cb900;
 constexpr std::array<uintptr_t, 6> kNavigationCalls = {
-    0x4e87cd, 0x4e87fb, 0x4e884f, 0x4eb1dd, 0x4eb21f, 0x4eb286
+    0x4c7440, 0x4c7474, 0x4c74c8, 0x4c8f9c, 0x4c8fc7, 0x4c9018
 };
-constexpr uintptr_t kAvailabilityCall = 0x4e8840;
+constexpr uintptr_t kAvailabilityCall = 0x4c74b9;
+constexpr size_t kSelectedIndexOffset = 0x18;
+constexpr size_t kTaintedOffset = 0x19;
 
 using NavigateFn = void(__thiscall*)(void*, int, bool);
 using AvailableFn = bool(__fastcall*)(int, int);
 using FindRecordFn = void*(__thiscall*)(void*, void*);
-using SelectedTypeFn = int(__thiscall*)(void*);
+using SelectedTypeFn = int(__thiscall*)(void*, void*);
 using RefreshFn = void(__thiscall*)(void*, int);
 using BroadcastFn = void(__stdcall*)(void*);
 
@@ -70,7 +74,8 @@ void* localRecord(void* menu) {
 }
 
 void notifySelection(void* menu, void* record) {
-    const int selected = gameFunction<SelectedTypeFn>(kSelectedTypeRva)(record);
+    const int selected = gameFunction<SelectedTypeFn>(kSelectedTypeRva)(
+        reinterpret_cast<void*>(imageBase + kSelectedTypeOwnerRva), record);
     gameFunction<RefreshFn>(kRefreshRva)(menu, selected);
     gameFunction<BroadcastFn>(kBroadcastRva)(record);
 }
@@ -82,7 +87,7 @@ void __fastcall navigateHook(void* menu, void*, int direction, bool notify) {
         return;
     }
 
-    const int current = record[8];
+    const int current = record[kSelectedIndexOffset];
     const int total = 18 + static_cast<int>(g_ModCharacterMap.size());
     if (total > 255 || (direction != -1 && direction != 1)
         || (current < 18 && !(current == 17 && direction == 1)
@@ -98,8 +103,8 @@ void __fastcall navigateHook(void* menu, void*, int direction, bool notify) {
         if (next < 18 || availableModded(next, false)) break;
     }
     if (next == current) return;
-    record[8] = static_cast<uint8_t>(next);
-    record[9] = 0;
+    record[kSelectedIndexOffset] = static_cast<uint8_t>(next);
+    record[kTaintedOffset] = 0;
     if (next >= 18) {
         char message[96];
         std::snprintf(message, sizeof(message),
@@ -139,12 +144,32 @@ bool supportedImage() {
         && nt->FileHeader.TimeDateStamp == kImageTimestamp
         && nt->OptionalHeader.SizeOfImage == kImageSize;
 }
+
+bool experimentRequested() {
+    char enabled[2] = {};
+    if (GetEnvironmentVariableA("IMC_EXPERIMENT_LOBBY_CHARACTERS", enabled,
+                                sizeof(enabled)) == 1 && enabled[0] == '1') return true;
+
+    HMODULE module = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
+                               | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCWSTR>(&InstallExperiment), &module)) return false;
+    wchar_t path[MAX_PATH] = {};
+    const DWORD length = GetModuleFileNameW(module, path, MAX_PATH);
+    if (!length || length >= MAX_PATH) return false;
+    wchar_t* separator = wcsrchr(path, L'\\');
+    if (!separator) return false;
+    *(separator + 1) = L'\0';
+    const wchar_t marker[] = L"imc_online_lobby_characters.test";
+    if (wcslen(path) + wcslen(marker) >= MAX_PATH) return false;
+    wcscat_s(path, marker);
+    const DWORD attributes = GetFileAttributesW(path);
+    return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
+}
 } // namespace
 
 void InstallExperiment() {
-    char enabled[2] = {};
-    if (GetEnvironmentVariableA("IMC_EXPERIMENT_LOBBY_CHARACTERS", enabled,
-                                sizeof(enabled)) != 1 || enabled[0] != '1') return;
+    if (!experimentRequested()) return;
 
     imageBase = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
     if (!supportedImage()) {
