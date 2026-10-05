@@ -27,6 +27,9 @@ SHA-256, and keeps verified backups. If its patch payload changed, the old
 installed helper restores the previous patch before the new helper is applied.
 The generated manifest stores payload_hash and helper_hash. The complete payload
 is verified after copying before the native helper may run.
+On the supported REPENTOGON build, the installer also enables the experimental
+stock-lobby modded-character selector. `restore` removes its marker and native
+DLL together with the existing Online patch.
 
 ## Antivirus notice
 
@@ -37,7 +40,7 @@ from the included C# source.
 
 Current IMC Online Patch.exe SHA-256:
 
-    E047FA7EB716B6685C48AD5E6F49F57CD43780F258949D83C744A7EC1D7A3642
+    B277C8DB01A57D01213A37ABD36D3B4077E61A7CAAFB435766FA5F239A8ACD4C
 
 ## Recovery
 

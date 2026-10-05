@@ -31,27 +31,26 @@ joining a run have all been tested with the same mod list on two clients.
 - The lobby-info broadcaster at VA `0x8CB900` puts the selected menu index in
   a byte, so this experiment refuses to exceed 255 character menu entries.
 
-## Opt-in test
+## Installer test
 
-- The experiment lives entirely in `native/src/OnlineLobbyCharacters.cpp` and
-  is disabled unless process environment variable
-  `IMC_EXPERIMENT_LOBBY_CHARACTERS=1` is set before launch, or an empty file
-  `Repentogon/imc_online_lobby_characters.test` exists beside the loaded DLL.
+- The experiment lives in `native/src/OnlineLobbyCharacters.cpp`. The updated
+  `IMC Online Patch.exe` installs the matching DLL and creates the empty marker
+  `Repentogon/imc_online_lobby_characters.test` automatically. The marker can
+  also be replaced by process environment variable
+  `IMC_EXPERIMENT_LOBBY_CHARACTERS=1` for development.
 - Only the executable with PE timestamp `0x68154d8d`, image size `0x88d000`,
   and the verified call-site bytes is patched. A mismatch logs a refusal and
   leaves regular IMC running.
-- Build `zhlIMC`, place this *test build* in the active IMC REPENTOGON profile
-  through the normal native-installation process, and launch both clients with
-  the same mod list and the opt-in environment variable. Do not distribute it
-  as a Workshop release yet.
+- Both clients need the same updated IMC payload and mod list. Close the game
+  and launcher, run the updated `IMC Online Patch.exe`, then launch normally.
+  Do not distribute this branch as a general Workshop release yet.
 - Test first in the lobby without starting a run: arrow from the last vanilla
   character to Geburah, verify portrait on both clients, then arrow back.
   Only then test ready/unready and starting a run. Collect `repentogon.log`
   from both clients and desync logs if a run starts.
-- To disable immediately, remove the marker (or environment variable) and
-  restart. To
-  discard the implementation, delete this module plus its CMake entry and
-  `ModInit` call, or return to the branch from which this experiment forked.
+- To disable only the selector immediately, remove the marker (or environment
+  variable) and restart. `IMC Online Patch.exe restore` removes the whole IMC
+  native patch. To discard the code, return to the parent branch.
 - The known test DLL is installed in both the active `Repentogon` directory and
   the IMC launcher profile. The stable copies are in
   `build/lobby-character-test/backup`. With the game and launcher closed,
@@ -59,8 +58,8 @@ joining a run have all been tested with the same mod list on two clients.
 
 ## Required before release
 
-1. Confirm in-game that the dynamic ID translator and portrait renderer accept
-   the selected modded entry. This is inferred from code, not verified yet.
+1. Confirm on both clients that the dynamic ID translator and portrait renderer
+   show the selected modded entry. Local selection has already been observed.
 2. Trace receive-side lobby message validation and run creation on both peers.
    A successful compile is not proof that the network path accepts modded IDs.
 3. Check hidden/locked modded characters and tainted variants; this first

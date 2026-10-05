@@ -18,6 +18,7 @@ internal static class Program
     const string NativeProductName = "Isaac Multiplayer Compatibility Native Core";
     const string NativeOriginalFilename = "zhlIMC.dll";
     const string NativeAbi = "3";
+    const string LobbyCharactersMarker = "imc_online_lobby_characters.test";
     static readonly HashSet<string> LegacyUnsignedNativeCoreHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
         "74c61ff953347d7d90c7fa4abfc31ea99aaa0f54bb2a3dc9dd2e7ada8b5e3c82",
         "e46ffdefeb8c01ff997c88fd47c7a2a5548de8838660a69ec003b27be4ddcdbb"
@@ -95,24 +96,29 @@ internal static class Program
             string exe = Path.Combine(root, "Repentogon", "isaac-ng.exe");
             string nativeCore = Path.Combine(root, "Repentogon", "zhlIMC.dll");
             string nativePayload = Path.Combine(profile, "zhlIMC.dll");
+            string lobbyCharactersMarker = Path.Combine(root, "Repentogon", LobbyCharactersMarker);
 
             if (action == "status") {
                 PrintStatus("dll", dll, DllOriginal, DllPatched);
                 PrintStatus("exe", exe, ExeOriginal, ExePatched);
                 PrintNativeStatus(nativeCore);
+                PrintLobbyCharactersStatus(lobbyCharactersMarker);
             } else if (action == "restore") {
                 Restore("REPENTOGON DLL", dll, Path.Combine(profile, "backup", "zhlREPENTOGON.original.dll"), DllOriginal, DllPatched);
                 Restore("REPENTOGON J273 executable", exe, Path.Combine(profile, "backup", "isaac-ng.J273.original.exe"), ExeOriginal, ExePatched);
                 RestoreNativeCore(nativeCore);
+                RemoveLobbyCharactersMarker(lobbyCharactersMarker);
             } else {
                 ApplyFixed("REPENTOGON DLL", dll, Path.Combine(profile, "backup", "zhlREPENTOGON.original.dll"),
                     Path.Combine(profile, "patched", "zhlREPENTOGON.multiplayer.dll"), DllOriginal, DllPatched, DllPatches);
                 ApplyPatterns("REPENTOGON J273 executable", exe, Path.Combine(profile, "backup", "isaac-ng.J273.original.exe"),
                     Path.Combine(profile, "patched", "isaac-ng.J273.multiplayer.exe"), ExeOriginal, ExePatched, ExePatches);
                 InstallNativeCore(nativePayload, nativeCore);
+                InstallLobbyCharactersMarker(lobbyCharactersMarker, exe);
                 PrintStatus("dll", dll, DllOriginal, DllPatched);
                 PrintStatus("exe", exe, ExeOriginal, ExePatched);
                 PrintNativeStatus(nativeCore);
+                PrintLobbyCharactersStatus(lobbyCharactersMarker);
             }
             return 0;
         } catch (Exception ex) {
@@ -361,6 +367,34 @@ internal static class Program
         string hash = Hash(File.ReadAllBytes(path));
         string status = hash == originalHash ? "original" : hash == patchedHash ? "multiplayer-patched" : "unknown:" + hash;
         Console.WriteLine(label + "=" + status);
+    }
+
+    static void InstallLobbyCharactersMarker(string marker, string executable)
+    {
+        if (Hash(File.ReadAllBytes(executable)) != ExePatched)
+            throw new InvalidOperationException("Online lobby characters require the verified patched game executable.");
+        if (File.Exists(marker)) {
+            if (new FileInfo(marker).Length != 0)
+                throw new InvalidOperationException("Online lobby character marker has unexpected contents: " + marker);
+            Console.WriteLine("lobby-characters=enabled");
+            return;
+        }
+        using (File.Create(marker)) { }
+        Console.WriteLine("lobby-characters=enabled");
+    }
+
+    static void RemoveLobbyCharactersMarker(string marker)
+    {
+        if (!File.Exists(marker)) return;
+        if (new FileInfo(marker).Length != 0)
+            throw new InvalidOperationException("Online lobby character marker has unexpected contents: " + marker);
+        File.Delete(marker);
+        Console.WriteLine("lobby-characters=disabled");
+    }
+
+    static void PrintLobbyCharactersStatus(string marker)
+    {
+        Console.WriteLine("lobby-characters=" + (File.Exists(marker) ? "enabled" : "disabled"));
     }
 
     static void AssertBytes(byte[] data, int offset, byte[] expected, string label)
