@@ -1,5 +1,6 @@
 #include "HookSystem.h"
 #include "CommandSync.h"
+#include "OnlineLobbyCharacters.h"
 #include "IsaacRepentance.h"
 #include "LuaCore.h"
 #include "libzhl.h"
@@ -383,5 +384,6 @@ extern "C" __declspec(dllexport) const char* IMC_GetBuildId() {
 
 MOD_EXPORT int ModInit() {
     imc::commands::Install();
+    imc::lobby::InstallExperiment();
     return 0;
 }

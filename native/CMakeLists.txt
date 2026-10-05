@@ -39,6 +39,7 @@ add_library(zhlIMC SHARED
   src/NativeCore.cpp
   src/CommandSync.cpp
   src/SteamCommandTransport.cpp
+  src/OnlineLobbyCharacters.cpp
   "${CMAKE_CURRENT_BINARY_DIR}/Version.rc")
 target_include_directories(zhlIMC PRIVATE
   "${REPENTOGON_SOURCE}/include"
