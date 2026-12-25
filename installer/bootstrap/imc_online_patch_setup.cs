@@ -99,7 +99,7 @@ internal static class Program
 
             if (options.Action == "apply") {
                 PreparePayloadUpgrade(profile, installedHelper, installedHash,
-                    sourceHash, gameRoot, logPath);
+                    sourceHelper, sourceHash, gameRoot, logPath);
                 InstallPayload(payload, profile, sourcePayloadHash, sourceHash,
                     installedPayloadHash, manifestPayloadHash, logPath);
             } else if (!File.Exists(installedHelper)) {
@@ -341,7 +341,7 @@ internal static class Program
     }
 
     static void PreparePayloadUpgrade(string profile, string installedHelper,
-        string installedHash, string sourceHash, string gameRoot, string logPath)
+        string installedHash, string sourceHelper, string sourceHash, string gameRoot, string logPath)
     {
         if (!File.Exists(installedHelper)
             || String.Equals(installedHash, sourceHash,
@@ -353,10 +353,18 @@ internal static class Program
 
         HelperResult status = ExecuteHelper(installedHelper, profile, "status", gameRoot);
         AppendHelperResult(logPath, "old-helper status", status);
-        if (status.ExitCode != 0 || ContainsUnknownState(status.Output))
+        if (status.ExitCode != 0)
+            throw new InvalidOperationException("The old IMC helper status check failed. See: " + logPath);
+
+        if (ContainsUnknownState(status.Output)) {
+            HelperResult updatedStatus = ExecuteHelper(sourceHelper, profile, "status", gameRoot);
+            AppendHelperResult(logPath, "new-helper status", updatedStatus);
+            if (updatedStatus.ExitCode == 0 && !ContainsUnknownState(updatedStatus.Output))
+                return;
             throw new InvalidOperationException(
                 "The installed REPENTOGON state is unknown. The old IMC payload was not overwritten. See: "
                 + logPath);
+        }
 
         if (status.Output.IndexOf("multiplayer-patched",
                 StringComparison.OrdinalIgnoreCase) >= 0) {

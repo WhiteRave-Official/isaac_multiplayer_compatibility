@@ -11,8 +11,8 @@ using Microsoft.Win32;
 
 internal static class Program
 {
-    const string DllOriginal = "5579b2f0ccb83c695f96af4e1c657f1f3a4e5b24441b4dac81d9289043cb3cc8";
-    const string DllPatched = "2ecb614e68b1ea7baa093a6d8255875430788cb5e580faa3398268028c31765e";
+    const string DllOriginal = "366665d6f770ecde06ac774444075f52ffe4416706e30835da966ff8ce94d031";
+    const string DllPatched = "7cc093322280466f84ca258b02e6e49131a08779c80e177242ce79051a9cd246";
     const string ExeOriginal = "ceb598b4e5e03dabbd2da6ea322a9aa6ffc66fcc377aeea4391f008403b7faa4";
     const string ExePatched = "5452d0c4d8cd05296f16667c5bd56caed58fca2abefcc985ff75d8a7244f37c8";
     const string NativeProductName = "Isaac Multiplayer Compatibility Native Core";
@@ -58,12 +58,12 @@ internal static class Program
         public bool Compatible;
     }
     static readonly FixedPatch[] DllPatches = {
-        new FixedPatch(0x1DB1B0, "e80b000000e926f7ffff", "c3909090909090909090", "online menu selection lock"),
-        new FixedPatch(0x2D2F0, "6a00", "c390", "online warning render hook"),
-        new FixedPatch(0x2D310, "6a00", "c390", "daily multiplayer render hook"),
-        new FixedPatch(0x2D330, "6a00", "c390", "join lobby blocker hook"),
-        new FixedPatch(0x2D390, "6a00", "c390", "forced mod ban status hook"),
-        new FixedPatch(0x2F08D5, "c7424001000000", "90909090909090", "forced Online menu redirect")
+        new FixedPatch(0x1DDD30, "e80b000000e926f7ffff", "c3909090909090909090", "online menu selection lock"),
+        new FixedPatch(0x2DB40, "6a00", "c390", "online warning render hook"),
+        new FixedPatch(0x2DB60, "6a00", "c390", "daily multiplayer render hook"),
+        new FixedPatch(0x2DB80, "6a00", "c390", "join lobby blocker hook"),
+        new FixedPatch(0x2DBE0, "6a00", "c390", "local modded online status hook"),
+        new FixedPatch(0x2F3455, "c7424001000000", "90909090909090", "forced Online menu redirect")
     };
 
     static readonly PatternPatch[] ExePatches = {
@@ -104,13 +104,13 @@ internal static class Program
                 PrintNativeStatus(nativeCore);
                 PrintLobbyCharactersStatus(lobbyCharactersMarker);
             } else if (action == "restore") {
-                Restore("REPENTOGON DLL", dll, Path.Combine(profile, "backup", "zhlREPENTOGON.original.dll"), DllOriginal, DllPatched);
+                Restore("REPENTOGON DLL", dll, Path.Combine(profile, "backup", "zhlREPENTOGON.1.1.3a.original.dll"), DllOriginal, DllPatched);
                 Restore("REPENTOGON J273 executable", exe, Path.Combine(profile, "backup", "isaac-ng.J273.original.exe"), ExeOriginal, ExePatched);
                 RestoreNativeCore(nativeCore);
                 RemoveLobbyCharactersMarker(lobbyCharactersMarker);
             } else {
-                ApplyFixed("REPENTOGON DLL", dll, Path.Combine(profile, "backup", "zhlREPENTOGON.original.dll"),
-                    Path.Combine(profile, "patched", "zhlREPENTOGON.multiplayer.dll"), DllOriginal, DllPatched, DllPatches);
+                ApplyFixed("REPENTOGON DLL", dll, Path.Combine(profile, "backup", "zhlREPENTOGON.1.1.3a.original.dll"),
+                    Path.Combine(profile, "patched", "zhlREPENTOGON.1.1.3a.multiplayer.dll"), DllOriginal, DllPatched, DllPatches);
                 ApplyPatterns("REPENTOGON J273 executable", exe, Path.Combine(profile, "backup", "isaac-ng.J273.original.exe"),
                     Path.Combine(profile, "patched", "isaac-ng.J273.multiplayer.exe"), ExeOriginal, ExePatched, ExePatches);
                 InstallNativeCore(nativePayload, nativeCore);
@@ -229,11 +229,11 @@ internal static class Program
 
     static void Restore(string label, string target, string backup, string originalHash, string patchedHash)
     {
-        if (!File.Exists(backup) || Hash(File.ReadAllBytes(backup)) != originalHash)
-            throw new InvalidOperationException(label + ": valid original backup was not found.");
         string current = Hash(File.ReadAllBytes(target));
         if (current == originalHash) { Console.WriteLine(label + ": already original"); return; }
         if (current != patchedHash) throw new InvalidOperationException(label + ": installed file is unknown; refusing to overwrite it.");
+        if (!File.Exists(backup) || Hash(File.ReadAllBytes(backup)) != originalHash)
+            throw new InvalidOperationException(label + ": valid original backup was not found.");
         File.Copy(backup, target, true);
         Console.WriteLine(label + ": original restored");
     }

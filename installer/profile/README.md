@@ -16,5 +16,5 @@ The profile also installs the self-describing `zhlIMC` native core. Its
 `IMC_BuildId` is read from `VERSIONINFO` without loading the DLL, and its
 payload is verified by SHA-256.
 
-The current native patch supports the verified REPENTOGON 1.1.3 and Isaac
+The current native patch supports the verified REPENTOGON 1.1.3a and Isaac
 J273 binaries. Unknown builds are rejected.

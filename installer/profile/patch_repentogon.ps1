@@ -6,8 +6,8 @@
 )
 
 $ErrorActionPreference = "Stop"
-$DllOriginalHash = "5579b2f0ccb83c695f96af4e1c657f1f3a4e5b24441b4dac81d9289043cb3cc8"
-$DllPatchedHash = "2ecb614e68b1ea7baa093a6d8255875430788cb5e580faa3398268028c31765e"
+$DllOriginalHash = "366665d6f770ecde06ac774444075f52ffe4416706e30835da966ff8ce94d031"
+$DllPatchedHash = "7cc093322280466f84ca258b02e6e49131a08779c80e177242ce79051a9cd246"
 $ExeOriginalHash = "ceb598b4e5e03dabbd2da6ea322a9aa6ffc66fcc377aeea4391f008403b7faa4"
 $ExePatchedHash = "5452d0c4d8cd05296f16667c5bd56caed58fca2abefcc985ff75d8a7244f37c8"
 
@@ -69,9 +69,9 @@ $game = [IO.Path]::GetFullPath($GameRoot)
 $rgon = Join-Path $game "Repentogon"
 $dll = Join-Path $rgon "zhlREPENTOGON.dll"
 $exe = Join-Path $rgon "isaac-ng.exe"
-$dllBackup = Join-Path $PSScriptRoot "backup\zhlREPENTOGON.original.dll"
+$dllBackup = Join-Path $PSScriptRoot "backup\zhlREPENTOGON.1.1.3a.original.dll"
 $exeBackup = Join-Path $PSScriptRoot "backup\isaac-ng.J273.original.exe"
-$dllPatched = Join-Path $PSScriptRoot "patched\zhlREPENTOGON.multiplayer.dll"
+$dllPatched = Join-Path $PSScriptRoot "patched\zhlREPENTOGON.1.1.3a.multiplayer.dll"
 $exePatched = Join-Path $PSScriptRoot "patched\isaac-ng.J273.multiplayer.exe"
 
 if (-not (Test-Path -LiteralPath $dll) -or -not (Test-Path -LiteralPath $exe)) {
@@ -94,11 +94,11 @@ if ($Action -eq "restore") {
         @("REPENTOGON J273 executable", $exe, $exeBackup, $ExeOriginalHash, $ExePatchedHash)
     )) {
         $label, $target, $backup, $originalHash, $patchedHash = $entry
-        if (-not (Test-Path -LiteralPath $backup)) { throw "$label backup was not found." }
-        if ((Get-FileHash -Algorithm SHA256 -LiteralPath $backup).Hash.ToLowerInvariant() -ne $originalHash) { throw "$label backup is invalid." }
         $current = (Get-FileHash -Algorithm SHA256 -LiteralPath $target).Hash.ToLowerInvariant()
         if ($current -eq $originalHash) { Write-Host "${label}: already original"; continue }
         if ($current -ne $patchedHash) { throw "$label is an unknown build; refusing to overwrite it." }
+        if (-not (Test-Path -LiteralPath $backup)) { throw "$label backup was not found." }
+        if ((Get-FileHash -Algorithm SHA256 -LiteralPath $backup).Hash.ToLowerInvariant() -ne $originalHash) { throw "$label backup is invalid." }
         Copy-Item -LiteralPath $backup -Destination $target -Force
         Write-Host "${label}: original restored"
     }
@@ -112,12 +112,12 @@ if ($dllHash -eq $DllPatchedHash) {
 } elseif ($dllHash -eq $DllOriginalHash) {
     $dllResult = [byte[]]$dllData.Clone()
     $patches = @(
-        @(0x1DB1B0, "e8 0b 00 00 00 e9 26 f7 ff ff", "c3 90 90 90 90 90 90 90 90 90", "online menu selection lock"),
-        @(0x2D2F0, "6a 00", "c3 90", "online warning render hook"),
-        @(0x2D310, "6a 00", "c3 90", "daily multiplayer render hook"),
-        @(0x2D330, "6a 00", "c3 90", "join lobby blocker hook"),
-        @(0x2D390, "6a 00", "c3 90", "forced mod ban status hook"),
-        @(0x2F08D5, "c7 42 40 01 00 00 00", "90 90 90 90 90 90 90", "forced Online menu redirect")
+        @(0x1DDD30, "e8 0b 00 00 00 e9 26 f7 ff ff", "c3 90 90 90 90 90 90 90 90 90", "online menu selection lock"),
+        @(0x2DB40, "6a 00", "c3 90", "online warning render hook"),
+        @(0x2DB60, "6a 00", "c3 90", "daily multiplayer render hook"),
+        @(0x2DB80, "6a 00", "c3 90", "join lobby blocker hook"),
+        @(0x2DBE0, "6a 00", "c3 90", "local modded online status hook"),
+        @(0x2F3455, "c7 42 40 01 00 00 00", "90 90 90 90 90 90 90", "forced Online menu redirect")
     )
     foreach ($patch in $patches) {
         $offset = [int]$patch[0]; $expected = Convert-Hex $patch[1]; $replacement = Convert-Hex $patch[2]
